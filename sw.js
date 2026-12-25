@@ -2,7 +2,8 @@
 // v4: 쓰기 선택화 + 🔍 단어 탐정 유추(derived_words.js) + 📒 여준이 단어 노트
 // build: 2026-12-25 v4 필수 따라쓰기 제거(✍️ 한 번 써 보기 선택) · 파생단어 유추 · 내 예문 +50 XP 팡팡
 // build: 2026-12-25 v4.1 만남 카드 상단 듣기/천천히 + 한자 바로 아래 큰 훈·음
-const CACHE = 'yeojun-hanmun-v4.1';
+// build: 2026-12-25 v4.2 슬림 듣기/천천히 버튼 + 예문 한 문장 필수 게이트(하루 1~2장)
+const CACHE = 'yeojun-hanmun-v4.2';
 const SHELL = [
   './', './index.html', './app.css', './derived_words.js', './app.js',
   './hanzi-writer.min.js', './hanzi_data.js', './hanmun_data.js',

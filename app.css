@@ -645,3 +645,23 @@ button.wi-char:active{background:#E6EEFF}
   .memo-bonus-preview .mb-spark{animation:none}
   .feat-btn:active,.btn-go:active{transform:none}
 }
+
+/* ---------- v4.2: 슬림 듣기/천천히 버튼 (글씨는 크고 또렷하게) + 예문 필수 게이트 ---------- */
+.sound-row .sound-btn, .sound-row.compact .sound-btn, .sound-row.meet-sound .sound-btn{
+  min-height:38px; height:38px; padding:0 14px; font-size:17px; font-weight:900; line-height:1; border-radius:14px;
+  display:inline-flex; align-items:center; justify-content:center; gap:4px; white-space:nowrap; box-shadow:0 4px 0 #2E58BC;
+}
+.sound-row .sound-btn:active, .sound-row.compact .sound-btn:active, .sound-row.meet-sound .sound-btn:active{transform:translateY(2px); box-shadow:none}
+.sound-row .sound-btn.slow, .sound-row.compact .sound-btn.slow, .sound-row.meet-sound .sound-btn.slow{box-shadow:0 4px 0 #5D6E99}
+.sound-row .sound-btn.small{font-size:16px; height:38px; min-height:38px; padding:0 12px; box-shadow:0 4px 0 #0E7A54}
+.sound-row.compact .sound-btn{padding:0 12px}
+.sound-row.meet-sound .sound-btn{padding:0 14px}
+.memo-guide{margin:-2px 0 7px; padding:7px 9px; border-radius:11px; background:#fff; color:#5A2790; font-size:12.5px; font-weight:700; line-height:1.4; box-shadow:inset 0 0 0 1.5px #E4C6FF}
+.memo-guide b{color:#D6336C}
+.memo-req{display:inline-block; margin-left:3px; padding:1px 7px; border-radius:999px; background:#FFE3C2; color:#8A4B08; font-size:11px; font-weight:900; vertical-align:middle}
+.memo-box.required .memo-toggle{box-shadow:inset 0 0 0 2.5px #B05CE6; color:#4B1F7A}
+.memo-box.required .memo-body{box-shadow:inset 0 0 0 2.5px #B05CE6; background:linear-gradient(180deg,#FBF7FF,#FFF7FB)}
+@media (max-width:360px){
+  .sound-row .sound-btn, .sound-row.compact .sound-btn, .sound-row.meet-sound .sound-btn{font-size:16px; padding:0 10px}
+  .sound-row .sound-btn.small{font-size:15px; padding:0 9px}
+}
