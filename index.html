@@ -391,7 +391,7 @@ function autoStamp(day){
 var toastTimer = null;
 function toast(msg){
   var t = $('toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove('show'); }, 2200);
+  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove('show'); setTimeout(function(){ if(!t.classList.contains('show')) t.textContent = ''; }, 240); }, 2200);
 }
 
 /* ---------- speech (TTS ko-KR, 1.0x / 0.7x) ---------- */
@@ -577,10 +577,17 @@ function prSourceText(psrc){
 }
 function structNote(ssrc, structure){
   ssrc = ssrc || '';
-  if(!structure) return '짜임 유형은 교과서에 표시되어 있지 않아요.';
+  if(!ssrc) return '';
+  if(!structure){
+    if(/교과서 속 한자 어휘/.test(ssrc)) return '다른 과목 교과서에서 만나는 한자 어휘예요.';
+    if(/더 나아가/.test(ssrc)) return '교과서 “더 나아가”에 나오는 어휘예요.';
+    return '';
+  }
+  if(/성어/.test(structure)) return '성어(문장)로 나온 표현이에요.';
   if(/확정 아님/.test(ssrc)) return '교과서에 짜임 유형 표기가 없어 풀이 기준으로 분석한 값이에요. 참고로만 기억해요.';
   if(ssrc === '교과서') return '교과서에 나온 짜임이에요.';
   if(/교과서 예시/.test(ssrc)) return '교과서 예시로 나온 짜임이에요.';
+  if(/교과서 단원 유형/.test(ssrc)) return '교과서 단원에서 배운 유형(병렬)이고, 풀이를 보면 짜임이 보여요.';
   if(/풀이 기준 분석/.test(ssrc)) return '교과서에 유형 표기가 없어 풀이를 보고 정리한 짜임이에요.';
   return '';
 }
@@ -608,7 +615,7 @@ function htmlCard(step){
       '<div class="hanja-big" id="speakMain">' + esc(h.char) + '</div>' +
       '<div class="hanja-name"><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
       '<div class="chips"><span class="chip-tag">' + h.strokes + '획</span>' +
-        (h.principle ? '<span class="chip-tag pr">' + esc(h.principle) + '</span><span class="chip-src">' + esc(prSourceText(h.psrc)) + '</span>' : '') +
+        (h.principle ? '<span class="chip-tag pr">' + (/^교과서/.test(h.psrc || '') ? '' : '참고 · ') + esc(h.principle) + '</span><span class="chip-src">' + esc(prSourceText(h.psrc)) + '</span>' : '') +
       '</div>' +
       (h.note ? '<div class="note-box" id="speakSub">' + esc(h.note) + '</div>' : '') +
       (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
@@ -619,13 +626,15 @@ function htmlCard(step){
     l = DATA.lessons[it.l]; v = findVocab(l, it.w);
     SAY = {main: v.reading + '. ' + v.meaning, sub: ''};
     var hasStruct = !!v.structure;
+    var snote = structNote(v.ssrc, v.structure);
+    var sref = /확정 아님/.test(v.ssrc || '') ? ' (참고)' : '';
     return '<div class="panel center">' +
       '<div class="q-label">' + esc(cardLabel(step, st)) + '</div>' +
       '<div class="word-big hanja" id="speakMain" style="font-size:46px;font-weight:700;line-height:1.2">' + esc(v.word) + '</div>' +
       '<div class="pron" style="font-size:22px;color:var(--primary);font-weight:800;margin:4px 0 6px">' + esc(v.reading) + '</div>' +
-      '<div class="chips">' + (hasStruct ? '<span class="chip-tag struct">짜임 · ' + esc(v.structure) + '</span>' : '') + '</div>' +
+      '<div class="chips">' + (hasStruct ? '<span class="chip-tag struct">짜임 · ' + esc(v.structure) + sref + '</span>' : '') + '</div>' +
       '<div class="meaning-big" style="font-size:22px;font-weight:800;margin:10px 0 2px;line-height:1.4">' + esc(v.meaning) + '</div>' +
-      '<div class="note-box" id="speakSub">' + esc(structNote(v.ssrc, v.structure)) + '</div>' +
+      (snote ? '<div class="note-box" id="speakSub">' + esc(snote) + '</div>' : '') +
       soundRow(false) + '</div>';
   }
 
@@ -640,7 +649,7 @@ function htmlCard(step){
         '<div class="idiom-row"><span class="ibadge">겉뜻</span><div>' + esc(v.meaning) + '</div></div>' +
         '<div class="idiom-row inner"><span class="ibadge">속뜻</span><div class="inner-b">' + esc(v.inner) + '</div></div>' +
       '</div>' +
-      (v.printed ? '<div class="note-box"><b>교과서 표기 안내</b>교과서에는 畫耕夜讀처럼 <b style="display:inline">' + esc(v.printed) + '</b>(으)로 인쇄되어 있지만, 한자 카드의 뜻은 ‘낮’이고 정답 풀이는 ‘' + esc(v.reading) + '’이에요. 표준형은 ' + esc(v.word) + '이에요.</div>' : '') +
+      (v.printed ? '<div class="note-box"><b>교과서 표기 안내</b>교과서에는 ‘' + esc(v.printed) + '’이라는 글자로 인쇄되어 있지만, 한자 카드의 음·뜻은 ‘낮 주’이고 정답 풀이는 ‘' + esc(v.reading) + '’이에요. 표준형은 ' + esc(v.word) + '이에요.</div>' : '') +
       soundRow(false) + '</div>';
   }
 
