@@ -996,14 +996,14 @@ function htmlMeet(step){
     '<div class="meet-row">' +
       '<div class="meet-char" id="meetMiniWrap"><div class="writer-box" id="meetMini"></div></div>' +
       '<div class="meet-info">' +
-        '<div class="hanja-name"><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
+        '<div class="hanja-name"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
         '<div class="chips"><span class="chip-tag">' + h.strokes + '획</span>' +
           (h.principle ? '<span class="chip-tag pr">' + (/^교과서/.test(h.psrc || '') ? '' : '참고 · ') + esc(h.principle) + '</span>' : '') +
         '</div>' +
         '<div class="mini-label" style="text-align:left;margin-top:6px">필순이 저절로 그려져요</div>' +
       '</div>' +
     '</div>' +
-    (h.note ? '<div class="note-box" id="speakSub">' + esc(h.note) + '</div>' : '') +
+    (h.note ? '<div class="note-box" id="speakMain">' + esc(h.note) + '</div>' : '') +
     '<div class="meet-btns">' +
       '<button class="stroke-btn blue" data-act="s:stroke" data-mode="anim">▶ 필순 보기</button>' +
       '<button class="stroke-btn green" data-act="s:stroke" data-mode="trace">✍️ 따라 쓰기</button>' +
@@ -1173,7 +1173,7 @@ function htmlBlock(step){
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '') +
-    '<div class="block-clue">' +
+    '<div class="block-clue" id="speakMain">' +
       '<div class="block-reading">' + esc(v.reading) + '</div>' +
       '<div class="block-meaning">' + (step.kind === 'idiom' ? '겉뜻: ' : '뜻: ') + esc(v.meaning) + '</div>' +
       '<span class="block-kind">' + (step.kind === 'idiom' ? '성어' : '단어') + ' · ' + n + '글자</span>' +
@@ -1200,8 +1200,8 @@ function htmlTrace(step){
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '') +
-    '<div class="sheet-name" style="margin-bottom:2px"><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
-    (h.note ? '<div class="trace-note" style="margin-top:0">' + esc(h.note) + '</div>' : '') +
+    '<div class="sheet-name" style="margin-bottom:2px"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
+    (h.note ? '<div class="trace-note" style="margin-top:0" id="speakMain">' + esc(h.note) + '</div>' : '') +
     '<div style="margin-top:6px">' + soundRowMini('main') + '</div>' +
     '<div class="trace-stage' + (st.done ? ' done' : '') + '" id="traceStage"><div class="tian"></div><div class="writer-box" id="traceWriter"></div>' +
       '<div class="stroke-count" id="traceCount">' + countTxt + '</div><div class="sparkles" id="traceSparkles"></div></div>' +
