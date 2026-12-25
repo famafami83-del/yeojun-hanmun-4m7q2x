@@ -516,3 +516,113 @@ button.wi-char:active{background:#E6EEFF}
 .gbar.has-cheer{flex-direction:column; align-items:stretch; gap:4px}
 .gbar-meet-cheer{text-align:center; font-size:12.5px; font-weight:800; color:#0E7A54; background:#E3F7EE; border-radius:999px; padding:4px 10px}
 @media (max-width:360px){.gbtn{font-size:16.5px}.gbtn.primary:disabled{font-size:14px}}
+
+/* ---------- v4: 쓰기 선택 + 🔍 단어 탐정 유추 + 📒 여준이 단어 노트 + 컨페티 ---------- */
+.feat-note{grid-column:1/-1; min-height:80px; background:linear-gradient(135deg,#F6EEFF,#FFE6F0); box-shadow:0 6px 18px rgba(176,92,230,.16), inset 0 0 0 2px #E4C6FF}
+.feat-note small{color:#6A2E9C}
+.feat-note.empty{background:#FFFDF8; box-shadow:var(--shadow), inset 0 0 0 2px #EFE7DA}
+.feat-note.empty small{color:var(--ink-soft)}
+.note-card{margin-top:12px; background:#fff; border-radius:22px; box-shadow:var(--shadow); padding:13px 13px 12px; border:2px solid #F0E2FF}
+.note-head{display:flex; align-items:center; justify-content:space-between; gap:8px}
+.note-head b{font-size:15px; color:#5A2790}
+.note-badge{font-size:11.5px; font-weight:800; color:#6A2E9C; background:#F6EEFF; border-radius:999px; padding:4px 9px; white-space:nowrap}
+.note-next{font-size:11.5px; font-weight:700; color:var(--ink-soft); margin-top:5px}
+.note-rows{margin-top:8px; display:flex; flex-direction:column; gap:7px}
+.note-row{background:#FBF7FF; border-radius:14px; padding:9px 11px; display:flex; flex-direction:column; gap:3px; text-align:left}
+.note-row-word{font-size:13.5px; font-weight:800; color:#5A2790}
+.note-row-word .hanja{font-size:14px; color:#8E6BC4; margin-left:2px}
+.note-row-sent{font-size:14.5px; font-weight:700; color:var(--ink); line-height:1.45; word-break:keep-all; overflow-wrap:anywhere}
+.note-row-date{font-size:10.5px; font-weight:700; color:var(--ink-soft)}
+.note-row.big{padding:11px 12px}
+.note-empty{font-size:13.5px; font-weight:700; color:var(--ink-soft); line-height:1.55; text-align:center; padding:8px 4px}
+.note-badge-line{font-size:13px; font-weight:800; color:#5A2790; margin:2px 0 8px}
+.nb-chips{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px}
+.nb-chip{font-size:11px; font-weight:800; border-radius:999px; padding:4px 9px; background:#F3F6FF; color:#7C8BA8; box-shadow:inset 0 0 0 1px #E0E6F2}
+.nb-chip.on{background:#F6EEFF; color:#5A2790; box-shadow:inset 0 0 0 2px #D9B8FF}
+.modal-list{max-height:44vh; overflow-y:auto; margin-top:4px}
+
+/* 만남 카드 — ✍️ 한 번 써 보기(선택) + 단어 탐정 예고 */
+.meet-opt-row{display:flex; justify-content:center; margin-top:10px}
+.meet-write-opt{border:none; border-radius:999px; padding:9px 16px; min-height:42px; font-size:14px; font-weight:800; color:#8A4B08; background:#FFF1DF; box-shadow:0 4px 0 #F0C181}
+.meet-write-opt small{font-size:11px; font-weight:700; opacity:.8}
+.meet-write-opt:active{transform:translateY(2px); box-shadow:none}
+.meet-derive{margin-top:10px; background:#F7F9FE; border-radius:14px; padding:9px 11px; text-align:left}
+.meet-derive > b{display:block; font-size:12px; color:var(--navy); margin-bottom:4px}
+.dw-chips{display:flex; flex-wrap:wrap; gap:6px}
+.dw-chip{display:inline-flex; align-items:center; gap:4px; font-size:13.5px; font-weight:800; color:var(--ink); background:#F3F6FF; border-radius:999px; padding:5px 10px; line-height:1.2; white-space:nowrap}
+.dw-chip > *{flex:none}
+.dw-chip.big{font-size:15.5px; padding:7px 11px}
+.dw-chip.on{background:#E9F7EF; box-shadow:inset 0 0 0 2px #A8E3C6}
+.dw-ko{font-weight:800; letter-spacing:-.01em; white-space:nowrap}
+.dw-ko .dw-hit{color:#D9480F; font-weight:900; text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:2px}
+.dw-hanja{font-size:11.5px; font-weight:700; color:#7C8BA8}
+.dw-hanja.big{font-size:22px; color:#5B6B86}
+.dw-tag{display:inline-block; font-size:11.5px; font-weight:800; border-radius:999px; padding:4px 9px; white-space:nowrap}
+.dw-tag.t-subway{background:#E7F3FF; color:#175CD3}
+.dw-tag.t-law{background:#F6EEFF; color:#5A2790}
+.dw-tag.t-life{background:#FFF4E0; color:#8A4B08}
+
+/* 🔍 단어 탐정 유추 카드 */
+.infer-panel .q-prompt{margin-top:8px}
+.infer-common-char{display:flex; align-items:center; justify-content:center; gap:12px; margin:2px 0 10px}
+.infer-big-char{font-size:74px; font-weight:700; line-height:1.05; color:#1B2A4A; background:#F3F6FF; border-radius:20px; padding:2px 16px 6px}
+.infer-common-q{font-size:13.5px; font-weight:800; color:var(--navy); text-align:left; line-height:1.4}
+.infer-chips{justify-content:center; margin-top:2px}
+.infer-choices{margin-top:14px}
+.choice.infer-choice{font-size:21px}
+.infer-topline{display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:4px}
+.infer-char-hint{font-size:12px; font-weight:800; color:var(--ink-soft)}
+.infer-char-hint .hanja{font-size:15px; color:var(--navy)}
+.infer-sentence{margin-top:6px}
+.infer-sentence .ex-ko{font-size:19px; line-height:1.55; word-break:keep-all}
+.infer-blank{display:inline-block; min-width:64px; border-bottom:3px solid #3D6FE0; color:#3D6FE0; font-weight:900; text-align:center; background:#EEF3FF; border-radius:6px 6px 0 0}
+.infer-answer-word{text-align:center; margin-top:12px; font-size:20px}
+.infer-answer-word .dw-ko .dw-hit{text-decoration:none}
+.infer-answer-word .hanja{font-size:17px; color:#5B6B86; margin-left:4px}
+.infer-feature-word{display:flex; align-items:baseline; justify-content:center; gap:10px; margin:4px 0 6px}
+.dw-ko.big{font-size:40px; color:#1B2A4A}
+.memo-bonus-preview{margin-top:12px; text-align:center; font-size:13.5px; font-weight:800; color:#5A2790; background:linear-gradient(135deg,#F6EEFF,#FFE6F0); border-radius:16px; padding:9px 10px; border:2px dashed #D9B8FF}
+.memo-bonus-preview b{color:#D6336C; font-size:15px}
+.memo-bonus-preview .mb-spark{display:inline-block; animation:mb-shine 1.4s ease-in-out infinite}
+@keyframes mb-shine{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.25) rotate(12deg)}}
+.memo-box{margin-top:10px}
+.memo-toggle{width:100%; border:none; border-radius:16px; min-height:48px; padding:10px 12px; font-size:14.5px; font-weight:800; color:#5A2790; background:#fff; box-shadow:inset 0 0 0 2px #D9B8FF}
+.memo-toggle small{font-size:11px; font-weight:700; opacity:.8}
+.memo-toggle:active{background:#F6EEFF}
+.memo-body{margin-top:8px; background:#FBF7FF; border-radius:16px; padding:11px 12px; box-shadow:inset 0 0 0 2px #E4C6FF; text-align:left}
+.memo-bonus{font-size:12.5px; font-weight:800; color:#5A2790; margin-bottom:5px}
+.memo-bonus b{color:#D6336C}
+.memo-prompt{font-size:13.5px; font-weight:700; color:var(--ink); margin-bottom:6px}
+.memo-input{width:100%; box-sizing:border-box; border:2px solid #D9B8FF; border-radius:14px; padding:10px 11px; font-size:16px; font-weight:700; font-family:inherit; color:var(--ink); background:#fff; resize:none; line-height:1.45}
+.memo-input:focus{outline:none; border-color:#B05CE6; box-shadow:0 0 0 3px rgba(176,92,230,.18)}
+.memo-save{width:100%; border:none; border-radius:16px; min-height:52px; margin-top:8px; padding:8px 10px; font-size:15.5px; font-weight:800; color:#fff; background:linear-gradient(135deg,#D6336C,#B05CE6); box-shadow:0 5px 0 #8E3AAE}
+.memo-save:active{transform:translateY(2px); box-shadow:none}
+.memo-save.saved{background:linear-gradient(135deg,#19A974,#2BB673); box-shadow:0 5px 0 #0E7A54}
+.memo-msg{margin-top:7px; font-size:12.5px; font-weight:800; color:#5A2790; text-align:center; line-height:1.4}
+.memo-msg.ok{color:#0E7A54}
+.memo-msg.retry{color:#8A4B08}
+.memo-saved-banner{margin-top:10px; text-align:center; font-size:13.5px; font-weight:800; color:#0E7A54; background:#E3F7EE; border-radius:14px; padding:8px 10px}
+
+/* 필순 도감 — ✍️ 한 번 써 보기(선택) 작은 버튼 */
+.dict-cell-wrap{position:relative}
+.dict-cell-wrap .dict-cell{width:100%}
+.dict-write{position:absolute; right:3px; bottom:3px; width:28px; height:28px; border:none; border-radius:10px; background:#FFF1DF; color:#8A4B08; font-size:13px; line-height:1; padding:0; box-shadow:0 2px 0 #F0C181}
+.dict-write:active{transform:translateY(1px); box-shadow:none}
+
+/* 🎉 내 예문 완성 축하 배너 (컨페티는 #confettiLayer 캔버스 — pointer-events:none) */
+.celebrate-banner{position:fixed; left:50%; top:32%; transform:translate(-50%,-50%); z-index:10000; pointer-events:none;
+  max-width:92vw; padding:18px 22px; border-radius:26px; text-align:center;
+  background:linear-gradient(135deg,#FFE066,#FFB020 45%,#FF5C8A 100%);
+  box-shadow:0 14px 40px rgba(214,51,108,.35), inset 0 0 0 4px rgba(255,255,255,.7);
+  animation:cb-pop .5s cubic-bezier(.2,1.6,.4,1) both, cb-float 2.6s ease-in-out both}
+.celebrate-banner .cb-main{font-size:25px; font-weight:900; color:#4A1B2A; letter-spacing:-.02em; line-height:1.25; text-shadow:0 2px 0 rgba(255,255,255,.55); white-space:nowrap}
+.celebrate-banner .cb-sub{font-size:14.5px; font-weight:800; color:#5A2790; margin-top:5px; background:rgba(255,255,255,.75); border-radius:999px; padding:4px 12px; display:inline-block}
+.celebrate-banner.calm{animation:none}
+@keyframes cb-pop{0%{transform:translate(-50%,-50%) scale(.4) rotate(-6deg); opacity:0}100%{transform:translate(-50%,-50%) scale(1) rotate(0); opacity:1}}
+@keyframes cb-float{0%{top:32%}12%{top:29%}24%{top:31%}36%{top:30%}88%{top:30%; opacity:1}100%{top:28%; opacity:0}}
+@media (max-width:360px){.celebrate-banner .cb-main{font-size:21px}.dw-ko.big{font-size:34px}.infer-big-char{font-size:62px}}
+@media (prefers-reduced-motion:reduce){
+  .celebrate-banner{animation:none}
+  .memo-bonus-preview .mb-spark{animation:none}
+  .feat-btn:active,.btn-go:active{transform:none}
+}

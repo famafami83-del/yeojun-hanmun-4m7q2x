@@ -9,6 +9,10 @@ window.addEventListener('unhandledrejection', function(e){ window.__appErrors.pu
 var DATA = window.HANMUN_DATA;
 var HZ = window.HANZI_DATA || {};
 var HZ_META = window.HANZI_META || {};
+var DERIVED = (window.HANMUN_DERIVED && window.HANMUN_DERIVED.chars) ? window.HANMUN_DERIVED.chars : {};
+var DERIVED_META = (window.HANMUN_DERIVED && window.HANMUN_DERIVED.meta) ? window.HANMUN_DERIVED.meta : {};
+var TAG_ICON = {subway:'🚇', law:'⚖️', life:'🏠'};
+var TAG_LABEL = {subway:'지하철·버스', law:'법률·변호사', life:'생활·교과'};
 var HAS_HZ = (typeof HanziWriter !== 'undefined');
 function hzLoader(char, onLoad, onError){
   var d = HZ[char];
@@ -20,6 +24,7 @@ function hzLoader(char, onLoad, onError){
 var K_STAMP = 'yeojun_hanmun_stamp40_v1';
 var K_PROG  = 'yeojun_hanmun_progress_v1';
 var K_SRS   = 'yeojun_hanmun_srs_v2';
+var K_NOTE  = 'yeojun_hanmun_sentences_v1'; // v4: 여준이 단어 노트(내 예문)
 var MS = [10,20,30,40];
 var MS_ICON = {10:'🥉',20:'🥈',30:'🥇',40:'🏆'};
 var VIEW_IDS = {home:'viewHome', session:'viewSession', dict:'viewDict', stamp:'viewStamp', map:'viewMap', perf:'viewPerf', subq:'viewSubq'};
@@ -60,6 +65,8 @@ if(typeof progState.xp !== 'number') progState.xp = 0;
 if(!progState.metSeen || typeof progState.metSeen !== 'object') progState.metSeen = {};
 // v3.3: 만남 카드에서 듣기(0.82x/0.62x)를 끝까지 들은 글자 — 재방문 시 유지
 if(!progState.metListened || typeof progState.metListened !== 'object') progState.metListened = {};
+// v4: 내 예문 +50 XP 보너스는 '단어(글자|단어)'마다 1번만
+if(!progState.noteBonus || typeof progState.noteBonus !== 'object') progState.noteBonus = {};
 // v3.1: 이미 필순 애니메이션을 끝까지 본 글자(만남 카드) — 다시 만나면 잠금 없이 바로 활성
 function meetWatched(step, st){
   if(st && st.meetDone) return true;
@@ -86,7 +93,48 @@ if(typeof srsState.v !== 'number') srsState.v = 2;
 function saveStamp(){ saveJSON(K_STAMP, stampState); }
 function saveProg(){ saveJSON(K_PROG, progState); }
 function saveSrs(){ srsState.updated = new Date().toISOString(); saveJSON(K_SRS, srsState); }
+// v4: 여준이 단어 노트 — 내가 쓴 예문 한 줄들
+var noteState = loadJSON(K_NOTE, []);
+if(!Array.isArray(noteState)) noteState = [];
+noteState = noteState.filter(function(x){ return x && typeof x.sentence === 'string' && x.sentence; });
+function saveNote(){ saveJSON(K_NOTE, noteState); }
+function noteCount(){ return noteState.length; }
+var NOTE_BADGES = [
+  {n:1, name:'첫 작가', ico:'✏️'},
+  {n:3, name:'말랑 작가', ico:'🍡'},
+  {n:5, name:'단어 탐정', ico:'🔍'},
+  {n:10, name:'문장 마스터', ico:'🏆'},
+  {n:20, name:'변호사 작가', ico:'⚖️'}
+];
+function noteBadgeInfo(count){
+  if(count == null) count = noteState.length;
+  var cur = null, next = null;
+  NOTE_BADGES.forEach(function(b){ if(count >= b.n) cur = b; else if(!next) next = b; });
+  return {cur:cur, next:next};
+}
+function noteBadgeText(count){
+  if(count == null) count = noteState.length;
+  var i = noteBadgeInfo(count);
+  if(i.cur) return i.cur.ico + ' ' + i.cur.name + ' · ' + count + '문장';
+  return '📒 ' + count + '문장 · 첫 작가까지 ' + ((i.next ? i.next.n : 1) - count) + '문장';
+}
+function noteBonusKey(char, word){ return String(word); }
+function noteHasBonus(char, word){ return !!(progState.noteBonus && progState.noteBonus[noteBonusKey(char, word)]); }
 function srsCount(){ return Object.keys(srsState.chars).length; }
+// v4: 파생단어 헬퍼
+function derivedOf(c){ return (DERIVED[c] && DERIVED[c].words) ? DERIVED[c].words : []; }
+function tagRank(tag){ return tag === 'subway' ? 0 : (tag === 'law' ? 1 : 2); }
+function tagIcon(tag){ return TAG_ICON[tag] || '🏠'; }
+function tagLabel(tag){ return TAG_LABEL[tag] || '생활·교과'; }
+function tagChipHtml(tag){ return '<span class="dw-tag t-' + esc(tag || 'life') + '">' + tagIcon(tag) + ' ' + esc(tagLabel(tag)) + '</span>'; }
+function dwKoHtml(w, pos){
+  w = String(w || ''); pos = pos || 0;
+  if(pos < 0 || pos >= w.length) return esc(w);
+  return esc(w.slice(0, pos)) + '<b class="dw-hit">' + esc(w.charAt(pos)) + '</b>' + esc(w.slice(pos + 1));
+}
+function dwHtml(dw){
+  return '<span class="dw-ko">' + dwKoHtml(dw.w, dw.pos) + '</span>' + (dw.h ? '<span class="dw-hanja hanja">' + esc(dw.h) + '</span>' : '');
+}
 
 function stampOf(day){ return stampState.stamps[String(day)] || null; }
 function isAuto(day){ var s = stampOf(day); return !!(s && s.auto); }
@@ -475,6 +523,122 @@ function tone(freq, startAt, dur, type, vol){
 function sfxTick(){ tone(660, 0, 0.09, 'sine', 0.05); }
 function sfxRight(){ tone(660, 0, 0.12, 'sine', 0.07); tone(880, 0.09, 0.16, 'sine', 0.07); }
 function sfxDone(){ tone(523, 0, 0.13, 'sine', 0.07); tone(659, 0.1, 0.13, 'sine', 0.07); tone(784, 0.2, 0.14, 'sine', 0.08); tone(1046, 0.32, 0.24, 'sine', 0.08); }
+// v4: 내 예문 완성 팡파레 (소리 ON일 때만)
+function sfxFanfare(){
+  var seq = [[523,0,0.11],[659,0.1,0.11],[784,0.2,0.11],[1046,0.3,0.14],[1318,0.44,0.14],[1568,0.57,0.16],[1318,0.74,0.12],[1568,0.86,0.32]];
+  seq.forEach(function(s){ tone(s[0], s[1], s[2], 'triangle', 0.075); });
+  tone(2093, 1.0, 0.35, 'sine', 0.045);
+}
+function prefersReducedMotion(){
+  try{ return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }catch(e){ return false; }
+}
+// v4: 듀오링고급 컨페티 폭죽 — 화면 전체 캔버스(pointer-events:none), 중앙+양쪽 아래에서 팡팡
+var _confettiCanvas = null, _confettiRAF = 0;
+function launchConfetti(opts){
+  opts = opts || {};
+  if(prefersReducedMotion()) return false;
+  try{
+    if(!_confettiCanvas){
+      _confettiCanvas = document.createElement('canvas');
+      _confettiCanvas.id = 'confettiLayer';
+      _confettiCanvas.setAttribute('aria-hidden', 'true');
+      _confettiCanvas.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:9999;';
+      document.body.appendChild(_confettiCanvas);
+    }
+    var cv = _confettiCanvas;
+    var W = window.innerWidth || 390, H = window.innerHeight || 844;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    var ctx = cv.getContext('2d'); if(!ctx) return false;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var colors = ['#FF5C8A','#FFB020','#19A974','#3D6FE0','#B05CE6','#FFE066','#FF7A45','#26C6DA'];
+    var particles = [];
+    function addBurst(cx, cy, n, power, a0, a1){
+      for(var i=0;i<n;i++){
+        var ang = a0 + Math.random() * (a1 - a0);
+        var sp = power * (0.42 + Math.random() * 0.8);
+        particles.push({x:cx, y:cy, vx:Math.cos(ang) * sp, vy:Math.sin(ang) * sp,
+          g:0.2 + Math.random() * 0.17, drag:0.992, size:4.5 + Math.random() * 7.5,
+          rot:Math.random() * Math.PI * 2, vr:(Math.random() - 0.5) * 0.38,
+          color:colors[(Math.random() * colors.length) | 0],
+          shape:['rect','circle','star','ribbon'][(Math.random() * 4) | 0],
+          life:0, maxLife:72 + Math.random() * 52, wob:Math.random() * Math.PI * 2});
+      }
+    }
+    // 중앙 대폭발 + 양쪽 아래 축포 + 위에서 떨어지는 색종이
+    addBurst(W / 2, H * 0.44, 95, 13.5, -Math.PI * 0.97, -Math.PI * 0.03);
+    addBurst(0, H * 0.84, 55, 17, -Math.PI * 0.46, -Math.PI * 0.06);
+    addBurst(W, H * 0.84, 55, 17, -Math.PI * 0.94, -Math.PI * 0.54);
+    for(var k=0;k<26;k++){
+      particles.push({x:Math.random() * W, y:-10 - Math.random() * 60, vx:(Math.random() - 0.5) * 1.6, vy:1.2 + Math.random() * 1.8,
+        g:0.045, drag:0.998, size:4 + Math.random() * 6, rot:Math.random() * Math.PI * 2, vr:(Math.random() - 0.5) * 0.3,
+        color:colors[(Math.random() * colors.length) | 0], shape:['rect','circle','star','ribbon'][(Math.random() * 4) | 0],
+        life:0, maxLife:95 + Math.random() * 55, wob:Math.random() * Math.PI * 2});
+    }
+    function drawStar(x, y, r, rot){
+      ctx.beginPath();
+      for(var i=0;i<10;i++){
+        var rr = (i % 2 === 0) ? r : r * 0.45;
+        var a = rot + i * Math.PI / 5;
+        var px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+        if(i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    var t0 = performance.now(), last = t0;
+    if(_confettiRAF) cancelAnimationFrame(_confettiRAF);
+    function loop(now){
+      var dt = Math.min(2.4, Math.max(0.4, (now - last) / 16.67)); last = now;
+      ctx.clearRect(0, 0, W, H);
+      for(var i=particles.length - 1; i >= 0; i--){
+        var p = particles[i];
+        p.life += dt;
+        p.vy += p.g * dt; p.vx *= p.drag; p.vy *= Math.max(0.985, p.drag);
+        p.x += (p.vx + Math.sin(p.wob + p.life * 0.16) * 0.55) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vr * dt;
+        if(p.life > p.maxLife || p.y > H + 50){ particles.splice(i, 1); continue; }
+        var fade = p.life > p.maxLife * 0.68 ? Math.max(0, 1 - (p.life - p.maxLife * 0.68) / (p.maxLife * 0.32)) : 1;
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = p.color;
+        var s = p.size;
+        if(p.shape === 'circle'){
+          ctx.beginPath(); ctx.arc(p.x, p.y, s * 0.52, 0, Math.PI * 2); ctx.fill();
+        } else if(p.shape === 'star'){
+          drawStar(p.x, p.y, s * 0.85, p.rot);
+        } else if(p.shape === 'ribbon'){
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+          ctx.fillRect(-s * 0.95, -s * 0.22, s * 1.9, s * 0.44); ctx.restore();
+        } else {
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+          ctx.fillRect(-s * 0.5, -s * 0.72, s, s * 1.44); ctx.restore();
+        }
+      }
+      ctx.globalAlpha = 1;
+      if(particles.length && now - t0 < (opts.duration || 2300)){
+        _confettiRAF = requestAnimationFrame(loop);
+      } else {
+        ctx.clearRect(0, 0, W, H); _confettiRAF = 0;
+      }
+    }
+    _confettiRAF = requestAnimationFrame(loop);
+    return true;
+  }catch(e){ return false; }
+}
+var _celebrateTimer = null;
+function showCelebrateBanner(mainText, subText){
+  var el = $('celebrateBanner');
+  if(el && el.parentNode) el.parentNode.removeChild(el);
+  el = document.createElement('div');
+  el.id = 'celebrateBanner';
+  el.className = 'celebrate-banner' + (prefersReducedMotion() ? ' calm' : '');
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<div class="cb-main">' + esc(mainText) + '</div>' + (subText ? '<div class="cb-sub">' + esc(subText) + '</div>' : '');
+  document.body.appendChild(el);
+  if(_celebrateTimer) clearTimeout(_celebrateTimer);
+  _celebrateTimer = setTimeout(function(){ try{ if(el && el.parentNode) el.parentNode.removeChild(el); }catch(e){} }, 2600);
+  return el;
+}
 
 /* ---------- view manager ---------- */
 var curView = 'home';
@@ -518,16 +682,49 @@ function stopSession(){
 }
 
 /* ---------- HOME ---------- */
+function noteHomeHtml(){
+  if(!noteState.length) return '';
+  var bi = noteBadgeInfo();
+  var recent = noteState.slice(-3).reverse();
+  var rows = recent.map(function(it){
+    return '<div class="note-row"><span class="note-row-word">' + esc(it.word) + (it.hanja ? ' <span class="hanja">' + esc(it.hanja) + '</span>' : '') + '</span><span class="note-row-sent">' + esc(it.sentence) + '</span><span class="note-row-date">' + esc(shortDate(it.date || '')) + '</span></div>';
+  }).join('');
+  return '<div class="note-card" id="homeNoteCard">' +
+    '<div class="note-head"><b>📒 여준이 단어 노트</b><span class="note-badge">' + esc(noteBadgeText()) + '</span></div>' +
+    (bi.next ? '<div class="note-next">다음 뱃지: ' + bi.next.ico + ' ' + bi.next.n + '문장 ' + esc(bi.next.name) + '까지 ' + (bi.next.n - noteState.length) + '문장!</div>' : '<div class="note-next">🏆 최고 뱃지 <b>변호사 작가</b> 달성!</div>') +
+    '<div class="note-rows">' + rows + '</div>' +
+    (noteState.length > 3 ? '<button class="link-btn" data-act="note:open">전체 ' + noteState.length + '문장 보기</button>' : '') +
+    '</div>';
+}
+function noteModal(){
+  var bi = noteBadgeInfo();
+  var badgeLine = NOTE_BADGES.map(function(b){
+    var on = noteState.length >= b.n;
+    return '<span class="nb-chip' + (on ? ' on' : '') + '">' + b.ico + ' ' + b.n + '문장 ' + esc(b.name) + '</span>';
+  }).join('');
+  var list = noteState.length ? noteState.slice().reverse().map(function(it){
+    return '<div class="note-row big"><span class="note-row-word">' + esc(it.word) + (it.hanja ? ' <span class="hanja">' + esc(it.hanja) + '</span>' : '') + '</span><span class="note-row-sent">' + esc(it.sentence) + '</span><span class="note-row-date">' + esc(shortDate(it.date || '')) + '</span></div>';
+  }).join('') : '<div class="note-empty">아직 쓴 예문이 없어요. 🔍 단어 탐정 카드에서 ‘✏️ 내 예문 한 줄 쓰기’를 눌러 +50 XP도 받아 보세요!</div>';
+  openModal(
+    '<h2>📒 여준이 단어 노트</h2>' +
+    '<div class="note-badge-line">' + esc(noteBadgeText()) + (bi.next ? ' · 다음은 ' + bi.next.n + '문장 ' + esc(bi.next.name) + '!' : ' · 최고 뱃지 달성!') + '</div>' +
+    '<div class="nb-chips">' + badgeLine + '</div>' +
+    '<div class="note-rows modal-list">' + list + '</div>' +
+    '<p class="modal-note">내 예문을 처음 저장한 단어마다 <b>+50 XP</b> 보너스! 수정·다시 저장은 언제든 돼요.</p>' +
+    '<button class="btn primary big close" data-act="modal:close">닫기</button>'
+  );
+}
 function renderHome(){
   var d = nextDay();
   var cnt = stampedCount(); var st = streak(); var rv = srsCount(); var xp = progState.xp || 0;
   var eyesInfo = eyesSeenInfo(); var eyesN = eyesInfo.pool.length;
+  var nv = noteCount();
   var kicker, title, sub, btnAct, btnData, btnText;
   if(d){
     var dd = dayData(d); var s = stationOfDay(d);
     kicker = s.no + ' ' + s.name + ' · Day ' + d;
     title = dd.title;
-    sub = (d >= 2 ? '어제 배운 한자 가볍게 복습 → ' : '') + '필순 자동재생 → 5회 따라 쓰기 → 눈 반복 게임 · 10~15분 컷';
+    sub = (d >= 2 ? '어제 배운 한자 가볍게 복습 → ' : '') + '만남 카드(필순·듣기) → 눈 반복 + 🔍 단어 탐정 · 10~15분 컷';
     btnAct = 'home:start'; btnData = ' data-day="' + d + '"';
     btnText = 'Day ' + d + ' 시작하기 ▶';
   } else {
@@ -558,11 +755,15 @@ function renderHome(){
       '</button>' +
       '<button class="feat-btn feat-dict" data-act="nav:dict">' +
         '<span class="f-ico">✍️</span>' +
-        '<span class="f-txt"><b>필순 도감</b><small>' + DICT_LIST.length + '자 · 보고 따라 쓰기</small></span>' +
+        '<span class="f-txt"><b>필순 도감</b><small>' + DICT_LIST.length + '자 · 필순 보기 + 한 번 써 보기(선택)</small></span>' +
       '</button>' +
       '<button class="feat-btn feat-eyes' + (eyesN ? '' : ' empty') + '" data-act="home:eyesReview">' +
         '<span class="f-ico">🗓️</span>' +
         '<span class="f-txt"><b>눈으로 전체 복습</b><small>' + (eyesN ? '배운 한자 ' + eyesN + '자 · 쓰기 없이 카드 누르기' : '0자 · Day 1을 먼저 시작해요') + '</small></span>' +
+      '</button>' +
+      '<button class="feat-btn feat-note' + (nv ? '' : ' empty') + '" data-act="note:open" id="homeNoteBtn">' +
+        '<span class="f-ico">📒</span>' +
+        '<span class="f-txt"><b>여준이 단어 노트</b><small>' + (nv ? esc(noteBadgeText(nv)) + ' · +50 XP 보너스!' : '0문장 · 내 예문 쓰면 +50 XP!') + '</small></span>' +
       '</button>' +
     '</div>' +
     '<div class="quick-grid">' +
@@ -570,7 +771,8 @@ function renderHome(){
       '<button class="quick-btn" data-act="nav:map"><span class="q-ico">🚇</span><span class="q-t">전체 노선도</span><span class="q-s">4개 역 · 40일</span></button>' +
       '<button class="quick-btn" data-act="nav:perf"><span class="q-ico">📝</span><span class="q-t">수행평가 연습</span><span class="q-s">성찰 일지 · 형성평가</span></button>' +
     '</div>' +
-    '<div class="home-tip">하루에 한 Day, 10~15분이면 충분해요.<br>매일: 어제 배운 한자 가볍게 복습 → 만남 카드(필순·듣기) → 5번 따라 쓰기 → 눈 반복 게임!<br>5일마다: 🗓️ 주간 복습으로 지금까지 배운 한자를 카드 누르기로 훑어요.<br>틀려도 괜찮아요 — 조금 뒤에 다시 만나서 맞혀 보면 돼요.</div>';
+    noteHomeHtml() +
+    '<div class="home-tip">하루에 한 Day, 10~15분이면 충분해요.<br>매일: 어제 배운 한자 가볍게 복습 → 만남 카드(필순·듣기) → 눈 반복 게임 + 🔍 단어 탐정 유추!<br>한자 쓰기는 필수 아님 — 만남 카드·필순 도감의 ✍️ 한 번 써 보기(선택)로 하고 싶을 때만!<br>🔍 단어 탐정에서 ✏️ 내 예문을 쓰면 단어마다 <b>+50 XP 보너스</b>가 팡팡!<br>틀려도 괜찮아요 — 조금 뒤에 다시 만나서 맞혀 보면 돼요.</div>';
 }
 
 /* ---------- DICT (필순 도감) ---------- */
@@ -580,7 +782,7 @@ function renderDict(){
       '<button class="back" data-act="nav:back" aria-label="뒤로">←</button>' +
       '<h1 class="top-title">✍️ 필순 도감</h1><span class="top-spacer"></span>' +
     '</div></header>' +
-    '<div class="dict-intro">' + DICT_LIST.length + '자를 단원별로 모았어요.<br>글자를 누르면 <b>필순 애니메이션</b>과 <b>손가락 따라쓰기</b>가 바로 열려요.</div>';
+    '<div class="dict-intro">' + DICT_LIST.length + '자를 단원별로 모았어요.<br>글자를 누르면 <b>필순 애니메이션</b>이 바로 열리고, 오른쪽 아래 <b>✍️</b>를 누르면 <b>한 번 써 보기(선택)</b>로 가볍게 1번 써 볼 수 있어요.</div>';
   DATA.stations.forEach(function(st){
     var chars = DICT_BY_STATION[st.id] || [];
     html += '<div class="dict-section" style="border-top-color:' + st.color + '">' +
@@ -589,8 +791,11 @@ function renderDict(){
     chars.forEach(function(c){
       var h = CHAR_INDEX[c];
       var cls = 'dict-cell' + (srsState.chars[c] ? ' in-review' : '');
-      html += '<button class="' + cls + '" data-act="dict:open" data-char="' + c + '" aria-label="' + esc(c + ' ' + h.hun + ' ' + h.eum) + '">' +
-        '<span class="dc-char">' + c + '</span><span class="dc-eum">' + esc(h.eum) + '</span></button>';
+      html += '<div class="dict-cell-wrap">' +
+        '<button class="' + cls + '" data-act="dict:open" data-char="' + c + '" aria-label="' + esc(c + ' ' + h.hun + ' ' + h.eum + ' 필순 보기') + '">' +
+          '<span class="dc-char">' + c + '</span><span class="dc-eum">' + esc(h.eum) + '</span></button>' +
+        '<button class="dict-write" data-act="dict:write" data-char="' + c + '" aria-label="' + esc(c + ' 한 번 써 보기 선택') + '">✍️</button>' +
+        '</div>';
     });
     html += '</div></div>';
   });
@@ -644,7 +849,7 @@ function renderSheet(){
     '<div class="sheet-name"><span class="sh-char hanja">' + esc(c) + '</span><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
     '<div class="sheet-tabs">' +
       '<button class="stab' + (s.mode === 'anim' ? ' on' : '') + '" data-act="sheet:mode" data-mode="anim">▶ 필순 보기</button>' +
-      '<button class="stab' + (s.mode === 'trace' ? ' on' : '') + '" data-act="sheet:mode" data-mode="trace">✍️ 따라 쓰기</button>' +
+      '<button class="stab' + (s.mode === 'trace' ? ' on' : '') + '" data-act="sheet:mode" data-mode="trace">✍️ 한 번 써 보기 (선택)</button>' +
     '</div>' +
     '<div class="sheet-speed">' +
       (s.mode === 'anim'
@@ -695,7 +900,7 @@ function startSheetAnim(){
       s.done = true;
       snumUpdate('sheet', n);
       updateSheetCount('✓ ' + n + ' / ' + n + '획');
-      setSheetMsg('필순 완성! 이제 ‘✍️ 따라 쓰기’로 써 볼까요?', 'ok');
+      setSheetMsg('필순 완성! 이제 ‘✍️ 한 번 써 보기 (선택)’로 가볍게 써 볼까요?', 'ok');
       var st2 = $('sheetStage'); if(st2) st2.classList.add('done');
       showSparkles('sheetSparkles');
       sfxDone();
@@ -718,7 +923,7 @@ function startSheetTrace(){
   var stage = $('sheetStage'); if(stage) stage.classList.remove('done');
   var sp = $('sheetSparkles'); if(sp) sp.innerHTML = '';
   updateSheetCount('0 / ' + n + '획');
-  setSheetMsg('연한 글씨를 따라 손가락으로 한 획씩 써 보세요.', '');
+  setSheetMsg('연한 글씨를 따라 손가락으로 한 번 써 보세요. (선택이에요!)', '');
   if(!HAS_HZ){ setSheetMsg('이 브라우저에서는 따라쓰기를 쓸 수 없어요.', ''); return; }
   var w = HanziWriter.create(el, s.char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
   s.writer = w;
@@ -754,7 +959,7 @@ function sheetTraceDone(skipped){
     return;
   }
   updateSheetCount('✓ ' + s.n + ' / ' + s.n + '획');
-  setSheetMsg('반짝! 다 썼어요! ‘' + s.char + '’ 완성! 👏', 'ok');
+  setSheetMsg('반짝! 한 번 써 봤어요! ‘' + s.char + '’ 완성! 👏', 'ok');
   showSparkles('sheetSparkles'); sfxDone();
   var h = CHAR_INDEX[s.char];
   if(h) sheetAddTimer(function(){ speak(h.hun + ' ' + h.eum, RATE_MAIN, null); }, 250);
@@ -911,8 +1116,8 @@ function cloneMap(m){ var o = {}; for(var k in m){ if(m.hasOwnProperty(k)) o[k] 
 /* ---------- v3: 3단계 배지 정보 & 개념 미리보기(교과서 개념 문장 요약) ---------- */
 var PHASE_INFO = {
   1: {num:'1단계', title:'눈도장 찍기', sub:'👀 먼저 배워요', cls:'p1'},
-  2: {num:'2단계', title:'눈으로 반복 익히기', sub:'🎮 반복해서 눈에 익혀요', cls:'p2'},
-  3: {num:'3단계', title:'손으로 따라 쓰기', sub:'✍️ 5회 써 봐요', cls:'p3'},
+  2: {num:'2단계', title:'눈으로 반복 익히기', sub:'🎮 반복 + 🔍 단어 탐정', cls:'p2'},
+  3: {num:'3단계', title:'손으로 따라 쓰기', sub:'✍️ 하고 싶을 때만 (선택)', cls:'p3'},
   // v3.3: 쓰기 없는 가벼운 눈 복습 단계
   warmup: {num:'🌅', title:'어제 배운 한자 가볍게 보기', sub:'쓰기 없이 카드 누르기', cls:'pw'},
   weekly: {num:'🗓️', title:'주간 복습 · 지금까지 배운 한자', sub:'쓰기 없이 카드 누르기', cls:'pwk'},
@@ -1292,20 +1497,59 @@ function buildDayQueue(day){
     STRUCT_TERMS.forEach(function(t){ seen.covered[t] = 1; });
   }
 
-  /* ===== 한 글자 패키지(v3.1): ① 만남 카드(필순 자동재생·뜻) → ② 바로 이어서 5회 따라 쓰기 ===== */
+  /* ===== 한 글자 패키지(v3.1): ① 만남 카드(필순 자동재생·뜻). v4: 필수 따라쓰기(5회) 없음 — ✍️ 한 번 써 보기(선택)는 만남 카드 안 버튼으로 ===== */
   function emitMeetPackage(l, c, extra){
     var ex = {l:l, char:c, phase:1};
-    var tx = {l:l, char:c, phase:3, writeChallenge:true};
-    if(extra){ for(var k in extra){ if(extra.hasOwnProperty(k)){ ex[k] = extra[k]; tx[k] = extra[k]; } } }
+    if(extra){ for(var k in extra){ if(extra.hasOwnProperty(k)) ex[k] = extra[k]; } }
     steps.push(mkStep('meet', ex));
     seen.hanja[c] = 1;
-    if(traceEligible(c)) steps.push(mkStep('trace', tx));
   }
 
-  /* ===== 청크 미니 루프: [① 한 글자 패키지(만남→따라쓰기) × 2~3] → [② 눈으로 반복 맞추기] ===== */
+  /* ===== v4: 🔍 단어 탐정 유추 카드 (파생단어 + 예문) ===== */
+  var inferSeq = 0;
+  function infKindFor(char){
+    // 하루 안에서 A → B → C 순서로 돌아가며 고루 나오게
+    var k = ['A', 'B', 'C'][(inferSeq + (char.charCodeAt(0) % 3)) % 3];
+    inferSeq++;
+    return k;
+  }
+  function featuredWordOf(c){
+    var ws = derivedOf(c); if(!ws.length) return null;
+    var tagged = ws.filter(function(x){ return x.tag === 'subway' || x.tag === 'law'; });
+    var pool = tagged.length ? tagged : ws;
+    return pool[0];
+  }
+  function makeInferStep(l, c, phase){
+    if(!CHAR_INDEX[c]) return null;
+    var ws = derivedOf(c); if(!ws.length) return null;
+    var base = CHAR_INDEX[c];
+    var kind = infKindFor(c);
+    if(kind === 'A'){
+      var ordered = ws.slice().sort(function(a, b){ return tagRank(a.tag) - tagRank(b.tag); }).slice(0, 3);
+      var labels = [base.hun];
+      var dis = pickSeenDistractors(c, 3, seen.hanja);
+      dis.forEach(function(dc){ var hh = charBase(dc); if(hh && hh.hun && labels.indexOf(hh.hun) < 0 && labels.length < 3) labels.push(hh.hun); });
+      // 보기 섞기 (정답 위치 추적)
+      var arr = labels.map(function(lb, i){ return {label:lb, correct:i === 0}; });
+      for(var i2 = arr.length - 1; i2 > 0; i2--){ var j2 = Math.floor(Math.random() * (i2 + 1)); var t2 = arr[i2]; arr[i2] = arr[j2]; arr[j2] = t2; }
+      var ans = 0; arr.forEach(function(o, i){ if(o.correct) ans = i; });
+      return mkStep('infer', {l:l, char:c, kind:'A', phase:phase, words:ordered, options:arr.map(function(o){ return o.label; }), answer:ans});
+    }
+    var target = featuredWordOf(c);
+    if(kind === 'B'){
+      var optWords = ws.map(function(x){ return x.w; });
+      // 정답 단어가 앞쪽에 오도록 한 뒤 섞기
+      var orderedB = [target.w].concat(optWords.filter(function(x){ return x !== target.w; }));
+      for(var i3 = orderedB.length - 1; i3 > 0; i3--){ var j3 = Math.floor(Math.random() * (i3 + 1)); var t3 = orderedB[i3]; orderedB[i3] = orderedB[j3]; orderedB[j3] = t3; }
+      return mkStep('infer', {l:l, char:c, kind:'B', phase:phase, target:target, options:orderedB, answer:orderedB.indexOf(target.w), words:ws});
+    }
+    return mkStep('infer', {l:l, char:c, kind:'C', phase:phase, target:target, words:ws});
+  }
+
+  /* ===== 청크 미니 루프: [① 한 글자 만남 × 2~3] → [② 눈으로 반복 맞추기] → [🔍 단어 탐정 유추] ===== */
   function emitChunk(chunk){
     if(!chunk.length) return;
-    // ① 1글자씩 크게 만남 → 바로 5회 따라 쓰기 (한 글자 패키지)
+    // ① 1글자씩 크게 만남 (v4: 필수 따라쓰기 없음)
     chunk.forEach(function(it){ emitMeetPackage(it.l, it.c, null); });
     // ② 2~3글자 패키지가 모이면: 한자 보고 → 훈·음 고르기
     chunk.forEach(function(it){ steps.push(mkHanjaQuizStep(it.l, it.c, 'a', 2, seen)); });
@@ -1316,6 +1560,8 @@ function buildDayQueue(day){
       var pairs = chunk.map(function(it){ var h = findHanja(DATA.lessons[it.l], it.c); return [it.c, h.hun]; });
       steps.push(mkStep('match', {kind:'hanja_hun', title:'한자 ↔ 뜻 짝 맞추기', pairs:pairs, phase:2, chunkMatch:true}));
     }
+    // ② 🔍 단어 탐정 — 배운 글자로 만든 실생활 파생단어·예문 유추 (A 공통 뜻 / B 문장 빈칸 / C 예문 따라 읽기)
+    chunk.forEach(function(it){ var inf = makeInferStep(it.l, it.c, 2); if(inf) steps.push(inf); });
   }
   function meetWordChars(l, w){
     w.split('').forEach(function(c){
@@ -1343,7 +1589,7 @@ function buildDayQueue(day){
   var chunks = splitChunks(allHanja, firstChunk);
   chunks.forEach(emitChunk);
 
-  // 오늘 새 한자가 없는 날(Day 10·27·40): 이전에 배운 이 역 글자 2자로 한 글자 패키지(만남 → 5회 따라 쓰기)
+  // 오늘 새 한자가 없는 날(Day 10·27·40): 이전에 배운 이 역 글자 2자로 한 글자 패키지(만남) + 🔍 단어 탐정
   if(allHanja.length === 0){
     var reviewTraceChars = [];
     var coreBefore = coreSeenBefore(day);
@@ -1356,6 +1602,11 @@ function buildDayQueue(day){
     reviewTraceChars.forEach(function(c){
       var info = CHAR_INDEX[c];
       emitMeetPackage((info && info.lesson) || '', c, {review:true});
+    });
+    reviewTraceChars.forEach(function(c){
+      var info = CHAR_INDEX[c];
+      var inf = makeInferStep((info && info.lesson) || '', c, 2);
+      if(inf) steps.push(inf);
     });
   }
 
@@ -1422,23 +1673,39 @@ function buildReviewQueue(chars){
     if(l) (l.hanja || []).forEach(function(h){ seen.hanja[h.char] = 1; });
   });
   var steps = [];
-  var traced = 0;
   chars.forEach(function(c){
     var info = CHAR_INDEX[c]; if(!info) return;
     steps.push(mkStep('meet', {l:info.lesson, char:c, review:true, phase:1}));
-    // v3.1: 복습도 한 글자 패키지 — 만남 바로 뒤에 5회 따라 쓰기(최대 2자)
-    if(traced < 2 && traceEligible(c)){
-      steps.push(mkStep('trace', {l:info.lesson, char:c, review:true, phase:3, writeChallenge:true}));
-      traced++;
-    }
   });
-  chars.forEach(function(c){
+  // v4: 복습에서도 필수 따라쓰기 없음 — 쓰고 싶으면 만남 카드의 ✍️ 한 번 써 보기(선택)
+  chars.forEach(function(c, ci){
     var info = CHAR_INDEX[c]; if(!info) return;
     steps.push(mkHanjaQuizStep(info.lesson, c, 'a', 2, seen, {review:true}));
     steps.push(mkHanjaQuizStep(info.lesson, c, 'b', 2, seen, {review:true}));
   });
+  chars.forEach(function(c){
+    var info = CHAR_INDEX[c]; if(!info) return;
+    var ws = derivedOf(c); if(!ws.length) return;
+    var target = ws.filter(function(x){ return x.tag === 'subway' || x.tag === 'law'; })[0] || ws[0];
+    var kind = ['A', 'B', 'C'][(ci2mod(chars, c)) % 3];
+    if(kind === 'A'){
+      var labels = [info.hun];
+      pickSeenDistractors(c, 3, seen.hanja).forEach(function(dc){ var hh = charBase(dc); if(hh && hh.hun && labels.indexOf(hh.hun) < 0 && labels.length < 3) labels.push(hh.hun); });
+      var arr = labels.map(function(lb, i){ return {label:lb, correct:i === 0}; });
+      for(var i2 = arr.length - 1; i2 > 0; i2--){ var j2 = Math.floor(Math.random() * (i2 + 1)); var t2 = arr[i2]; arr[i2] = arr[j2]; arr[j2] = t2; }
+      var ans = 0; arr.forEach(function(o, i){ if(o.correct) ans = i; });
+      steps.push(mkStep('infer', {l:info.lesson, char:c, kind:'A', phase:2, words:ws.slice().sort(function(a, b){ return tagRank(a.tag) - tagRank(b.tag); }).slice(0, 3), options:arr.map(function(o){ return o.label; }), answer:ans, review:true}));
+    } else if(kind === 'B'){
+      var orderedB = [target.w].concat(ws.map(function(x){ return x.w; }).filter(function(x){ return x !== target.w; }));
+      for(var i3 = orderedB.length - 1; i3 > 0; i3--){ var j3 = Math.floor(Math.random() * (i3 + 1)); var t3 = orderedB[i3]; orderedB[i3] = orderedB[j3]; orderedB[j3] = t3; }
+      steps.push(mkStep('infer', {l:info.lesson, char:c, kind:'B', phase:2, target:target, options:orderedB, answer:orderedB.indexOf(target.w), words:ws, review:true}));
+    } else {
+      steps.push(mkStep('infer', {l:info.lesson, char:c, kind:'C', phase:2, target:target, words:ws, review:true}));
+    }
+  });
   return steps;
 }
+function ci2mod(chars, c){ var i = chars.indexOf(c); return i < 0 ? 0 : i; }
 function pickReviewChars(){
   var arr = Object.keys(srsState.chars).map(function(k){ return srsState.chars[k]; }).filter(function(x){ return x && CHAR_INDEX[x.char]; });
   arr.sort(function(a,b){
@@ -1577,6 +1844,7 @@ function stepSrsChars(step){
       for(var i=0;i<w.length;i++){ if(CHAR_INDEX[w[i]]) out.push(w[i]); }
     }
   }
+  else if(step.type === 'infer' && step.kind !== 'C'){ out.push(step.char); }
   else if(step.type === 'block'){
     var v = blockVocab(step);
     for(var j=0;j<v.word.length;j++){ if(CHAR_INDEX[v.word[j]]) out.push(v.word[j]); }
@@ -1611,11 +1879,11 @@ function scheduleRetry(step){
   clone.retryCount = (step.retryCount || 0) + 1;
   clone.retryOf = step.uid;
   var pos = sess.idx + 2 + Math.floor(Math.random() * 2);
-  // v3.1: 다시 만난 문제는 다음 '한 글자 패키지'(meet→trace) 앞에만 넣는다 — 패키지 사이를 갈라놓지 않는다
+  // v4: 다시 만난 문제는 다음 '만남 카드' 앞에만 넣는다 — 한 글자 묶음·유추 흐름을 갈라놓지 않는다
   var limit = sess.queue.length;
   for(var i = sess.idx + 1; i < sess.queue.length; i++){
     var qs = sess.queue[i];
-    if(qs.type === 'meet' && sess.queue[i + 1] && sess.queue[i + 1].type === 'trace'){ limit = i; break; }
+    if(qs.type === 'meet'){ limit = i; break; }
   }
   if(pos > limit) pos = limit;
   if(pos < sess.idx + 1) pos = sess.idx + 1;
@@ -1659,7 +1927,11 @@ function cardLabel(step, st){
       return '🎯 한자 퀴즈' + (step.retry ? ' · 다시 만난 문제' : '');
     case 'textbookQuiz': return '확인 퀴즈 ' + (step.qi + 1) + ' / ' + step.qtotal;
     case 'block': return '🧱 한자 블록 조립 · ' + (step.kind === 'idiom' ? '성어' : '단어');
-    case 'trace': return '✍️ 필순 따라 쓰기 · 5회 챌린지';
+    case 'trace': return '✍️ 필순 연습 · 한 번 써 보기(선택)';
+    case 'infer':
+      if(step.kind === 'A') return '🔍 단어 탐정 · 공통 글자 뜻 유추' + (step.retry ? ' · 다시 만난 문제' : '');
+      if(step.kind === 'B') return '🔍 단어 탐정 · 문장 빈칸 탐정' + (step.retry ? ' · 다시 만난 문제' : '');
+      return '🔍 단어 탐정 · 예문 따라 읽기 & ✏️ 내 예문';
     case 'match':
       if(step.reviewKind === 'weekly') return '🗓️ 주간 복습 · ' + step.title;
       if(step.reviewKind === 'eyes') return '🗓️ 눈으로 전체 복습 · ' + step.title;
@@ -1725,6 +1997,7 @@ function htmlStep(step){
     case 'textbookQuiz': return htmlQuiz(step);
     case 'block': return htmlBlock(step);
     case 'trace': return htmlTrace(step);
+    case 'infer': return htmlInfer(step);
     case 'match': return htmlMatch(step);
     case 'wordIntro': return htmlWordIntro(step);
     case 'primer': return htmlPrimer(step);
@@ -1757,6 +2030,7 @@ function htmlMeet(step){
   var n = strokeCount(step.char);
   var hasStroke = !!(HZ[step.char] && HAS_HZ && n > 0);
   var st = ensureSt(step);
+  var dws = derivedOf(step.char);
   SAY = {main: joinSpeech([h.hun + ' ' + h.eum, h.note || '']), sub: ''};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
@@ -1773,6 +2047,10 @@ function htmlMeet(step){
       '<span class="meet-hint" id="meetHint">필순이 저절로 그려져요</span>' +
       '<button class="meet-replay" id="meetReplay" data-act="meet:replay" disabled>↻ 다시 보기</button>' +
     '</div>' +
+    '<div class="meet-opt-row">' +
+      '<button class="meet-write-opt" id="meetWriteOpt" data-act="s:stroke" data-mode="trace">✍️ 한 번 써 보기 <small>(선택 · 안 써도 OK!)</small></button>' +
+    '</div>' +
+    (dws.length ? '<div class="meet-derive"><b>🔍 오늘의 단어 탐정 예고</b><div class="dw-chips">' + dws.slice().sort(function(a,b){ return tagRank(a.tag) - tagRank(b.tag); }).slice(0,3).map(function(dw){ return '<span class="dw-chip">' + tagIcon(dw.tag) + ' ' + dwHtml(dw) + '</span>'; }).join('') + '</div></div>' : '') +
     (h.note ? '<div class="note-box" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
     soundRow(false) +
@@ -1891,6 +2169,188 @@ function htmlQuiz(step){
     '<div class="choices' + (info.glyphOptions && info.glyphOptions[0] ? ' glyph-row' : '') + (info.long ? ' long' : '') + '">' + optHtml + '</div>' +
     fb +
     '</div>';
+}
+
+/* ---------- v4: 🔍 단어 탐정 유추 카드 (공통 뜻 · 문장 빈칸 · 예문 따라 읽기 + 내 예문) ---------- */
+function inferFbBlock(step, st){
+  var h = CHAR_INDEX[step.char] || {};
+  var solved = !!st.solved, revealed = !!st.revealed;
+  if(!solved && !(st.picks && st.picks.length)) return '';
+  if(solved){
+    var ex = (h.char || step.char) + ' — ' + (h.hun || '') + ' ' + (h.eum || '') + (h.note ? ' · ' + h.note : '');
+    if(step.kind === 'B' && step.target) ex = '정답은 ‘' + step.target.w + '’(' + step.target.h + ') · ' + ex;
+    return '<div class="feedback ' + (revealed ? 'retry' : 'ok') + '">' +
+      '<div class="fb-main">' + (revealed ? '괜찮아요, 이제 알았지요?' : '정답이에요! 👏' + (st.xpAwarded ? '<span class="fb-xp">+' + st.xpAwarded + ' XP</span>' : '')) + '</div>' +
+      '<div class="fb-explain">' + esc(ex) + '</div>' +
+      (revealed ? '<div class="fb-explain">이 문제는 조금 뒤에 다시 만나요 🔁</div>' : '') +
+      '</div>';
+  }
+  return '<div class="feedback retry"><div class="fb-main">괜찮아요, 다시 한번!</div></div>';
+}
+function memoBlock(step, st, dw){
+  if(!dw) return '';
+  var open = !!st.memoOpen;
+  var saved = !!st.memoSaved;
+  var hasBonus = noteHasBonus(step.char, dw.w);
+  var html = '<div class="memo-box">' +
+    '<button class="memo-toggle" data-act="infer:memo">' + (open ? '✏️ 내 예문 한 줄 쓰기 접기 ▲' : '✏️ 내 예문 한 줄 써 보기 <small>(선택 · 안 써도 OK!)</small>') + '</button>';
+  if(open){
+    html += '<div class="memo-body">' +
+      '<div class="memo-bonus">' + (hasBonus ? '✅ 이 단어 보너스는 이미 받았어요 (수정 저장은 언제든 OK)' : '🎁 지금 쓰면 <b>+50 XP 대박 보너스!</b> <span>(단어마다 1번)</span>') + '</div>' +
+      '<div class="memo-prompt">‘<b>' + esc(dw.w) + '</b>’로 나만의 짧은 문장을 한 줄 써 보세요.</div>' +
+      '<textarea id="memoInput" class="memo-input" rows="2" maxlength="120" placeholder="‘' + esc(dw.w) + '’가 들어간 문장을 자유롭게!">' + esc(st.memoText || '') + '</textarea>' +
+      '<button class="memo-save' + (saved ? ' saved' : '') + '" id="memoSaveBtn" data-act="infer:save">' + (saved ? '✅ 단어 노트에 저장했어요! (다시 저장해도 OK)' : (hasBonus ? '📒 단어 노트에 저장하기' : '📒 단어 노트에 저장하고 +50 XP 받기!')) + '</button>' +
+      (st.memoMsg ? '<div class="memo-msg ' + (st.memoMsgCls || '') + '">' + esc(st.memoMsg) + '</div>' : '') +
+      '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+function topicParticleFor(s){
+  s = String(s || '');
+  if(!s) return '는';
+  var code = s.charCodeAt(s.length - 1);
+  if(code < 0xAC00 || code > 0xD7A3) return '는';
+  return (((code - 0xAC00) % 28) > 0 ? '은' : '는');
+}
+function blankSentenceHtml(ex, w){
+  ex = String(ex || ''); w = String(w || '');
+  var i = ex.indexOf(w);
+  if(i < 0) return esc(ex);
+  return esc(ex.slice(0, i)) + '<span class="infer-blank">( 　　)</span>' + esc(ex.slice(i + w.length));
+}
+function htmlInfer(step){
+  var st = ensureSt(step);
+  var l = DATA.lessons[step.l] || {};
+  var h = findHanja(l, step.char);
+  var picks = st.picks || [];
+  var solved = !!st.solved, revealed = !!st.revealed;
+  var boxBase = '<div class="panel game-panel infer-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '');
+  if(step.kind === 'A'){
+    var words = step.words || [];
+    var promptSp = words.map(function(w){ return w.w; }).join(', ') + '. 이 단어들에 공통으로 들어간 한자는 어떤 뜻일까요?';
+    SAY = {main: promptSp, sub: h.char + '. ' + h.hun + ' ' + h.eum};
+    var chips = words.map(function(dw){ return '<span class="dw-chip big">' + tagIcon(dw.tag) + ' ' + dwHtml(dw) + '</span>'; }).join('');
+    var optsHtml = '';
+    (step.options || []).forEach(function(label, i){
+      var cls = 'choice infer-choice';
+      if(solved && i === step.answer) cls += ' ok';
+      if(picks.indexOf(i) >= 0) cls += ' warmwrong';
+      var dis = (solved || picks.indexOf(i) >= 0) ? ' disabled' : '';
+      optsHtml += '<button class="' + cls + '" data-act="infer:choice" data-i="' + i + '"' + dis + '>' + esc(label) + '</button>';
+    });
+    return boxBase +
+      '<div class="infer-common-char"><span class="infer-big-char hanja">' + esc(step.char) + '</span><span class="infer-common-q">이 글자가 ' + words.length + '개 단어에<br>공통으로 들어 있어요!</span></div>' +
+      '<div class="dw-chips infer-chips">' + chips + '</div>' +
+      '<div class="q-prompt">이 단어들에 공통으로 들어간 <span class="hanja">' + esc(step.char) + '</span>' + topicParticleFor((h.eum || '').split(/[,\s]/)[0] || step.char) + ' 어떤 뜻일까요?</div>' +
+      soundRowMini('main') +
+      '<div class="choices infer-choices">' + optsHtml + '</div>' +
+      inferFbBlock(step, st) +
+      '</div>';
+  }
+  var t = step.target;
+  if(!t) return boxBase + '<div class="q-prompt">단어 정보를 찾지 못했어요.</div></div>';
+  if(step.kind === 'B'){
+    var sentenceHtml = solved ? tokHtml(t.ex, 'sub') : blankSentenceHtml(t.ex, t.w);
+    SAY = solved ? {main: t.ex, sub: t.ex} : {main: '빈칸에 들어갈 단어를 골라 보세요.', sub: ''};
+    var optsB = '';
+    (step.options || []).forEach(function(o, i){
+      var cls = 'choice infer-choice';
+      if(solved && i === step.answer) cls += ' ok';
+      if(picks.indexOf(i) >= 0) cls += ' warmwrong';
+      var dis = (solved || picks.indexOf(i) >= 0) ? ' disabled' : '';
+      optsB += '<button class="' + cls + '" data-act="infer:choice" data-i="' + i + '"' + dis + '>' + esc(o) + '</button>';
+    });
+    return boxBase +
+      '<div class="infer-topline">' + tagChipHtml(t.tag) + '<span class="infer-char-hint">오늘의 글자 <b class="hanja">' + esc(step.char) + '</b> ' + esc(h.hun) + ' ' + esc(h.eum) + '</span></div>' +
+      (solved ? '' : '<div class="q-prompt">문장 빈칸에 들어갈 단어를 골라 봐요.</div>') +
+      '<div class="example-box infer-sentence ' + (solved ? 'solved' : '') + '" id="speakSub"><div class="ex-tag">' + (solved ? '완성된 문장 · 🔊 듣기로 따라 읽어요' : '문장 빈칸') + '</div><div class="ex-ko">' + sentenceHtml + '</div></div>' +
+      (solved ? '' : '<div class="choices infer-choices">' + optsB + '</div>') +
+      inferFbBlock(step, st) +
+      (solved ? '<div class="infer-answer-word"><span class="dw-ko">' + dwKoHtml(t.w, t.pos) + '</span> <span class="hanja">' + esc(t.h) + '</span></div>' + soundRow(false, '', 'sub') : '') +
+      (solved ? (st.memoOpen ? '' : '<div class="memo-bonus-preview" id="memoBonusPreview">✏️ 내 예문 한 줄 쓰면 <b>+50 XP</b> 대박 보너스! <span class="mb-spark">✨</span></div>') + memoBlock(step, st, t) : '') +
+      '</div>';
+  }
+  var wsAll = step.words || [];
+  SAY = {main: t.ex, sub: t.ex};
+  var otherChips = wsAll.map(function(dw){
+    return '<span class="dw-chip' + (dw.w === t.w ? ' on' : '') + '">' + tagIcon(dw.tag) + ' ' + dwHtml(dw) + '</span>';
+  }).join('');
+  return boxBase +
+    '<div class="infer-topline">' + tagChipHtml(t.tag) + '<span class="infer-char-hint">오늘의 글자 <b class="hanja">' + esc(step.char) + '</b> ' + esc(h.hun) + ' ' + esc(h.eum) + '</span></div>' +
+    '<div class="infer-feature-word"><span class="dw-ko big">' + dwKoHtml(t.w, t.pos) + '</span><span class="dw-hanja hanja big">' + esc(t.h) + '</span></div>' +
+    '<div class="example-box infer-sentence solved" id="speakSub"><div class="ex-tag">예문 · 따라 읽어 보세요</div><div class="ex-ko">' + tokHtml(t.ex, 'sub') + '</div></div>' +
+    soundRow(false, '', 'sub') +
+    '<div class="dw-chips infer-chips">' + otherChips + '</div>' +
+    (st.memoOpen ? '' : '<div class="memo-bonus-preview" id="memoBonusPreview">✏️ 내 예문 한 줄 쓰면 <b>+50 XP</b> 대박 보너스! <span class="mb-spark">✨</span></div>') +
+    memoBlock(step, st, t) +
+    (st.memoSaved ? '<div class="memo-saved-banner">🎉 단어 노트에 저장했어요! 다음 카드도 가 볼까요?</div>' : '') +
+    '</div>';
+}
+function onInferChoice(i){
+  if(!sess || !sess.cur) return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  if(step.type !== 'infer' || st.solved) return;
+  var opts = step.options || []; if(i < 0 || i >= opts.length) return;
+  if(i === step.answer){
+    st.solved = true; st.revealed = false;
+    awardCorrect(step, 10);
+    sfxRight();
+    renderStep(true);
+  } else {
+    st.picks = st.picks || [];
+    if(st.picks.indexOf(i) >= 0) return;
+    st.picks.push(i);
+    if(st.picks.length >= 2){ st.solved = true; st.revealed = true; }
+    onStepMiss(step);
+    renderStep(true);
+  }
+}
+function onInferMemo(){
+  if(!sess || !sess.cur || sess.cur.step.type !== 'infer') return;
+  var st = ensureSt(sess.cur.step);
+  st.memoOpen = !st.memoOpen;
+  renderStep(true);
+  if(st.memoOpen){ curTimer(function(){ var el = $('memoInput'); if(el){ try{ el.focus(); }catch(e){} } }, 60); }
+}
+function onInferSave(){
+  if(!sess || !sess.cur) return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  if(step.type !== 'infer') return;
+  var t = step.target || (step.words && step.words[0]); if(!t) return;
+  var txt = String(st.memoText || '').trim();
+  if(!txt){ st.memoMsg = '문장을 한 줄 써 보면 저장할 수 있어요! (안 써도 괜찮아요)'; st.memoMsgCls = 'retry'; renderStep(true); return; }
+  if(txt.length > 120) txt = txt.slice(0, 120);
+  var prevCount = noteState.length;
+  var found = -1;
+  for(var i=0;i<noteState.length;i++){ if(noteState[i] && noteState[i].char === step.char && noteState[i].word === t.w){ found = i; break; } }
+  var entry = {char: step.char, word: t.w, hanja: t.h, sentence: txt, date: todayStr(), at: new Date().toISOString()};
+  if(found >= 0) noteState[found] = entry; else noteState.push(entry);
+  saveNote();
+  var key = noteBonusKey(step.char, t.w);
+  var gotBonus = false;
+  if(!progState.noteBonus) progState.noteBonus = {};
+  if(!progState.noteBonus[key]){ progState.noteBonus[key] = 1; saveProg(); gotBonus = true; addXP(50, true); }
+  st.memoSaved = true;
+  st.memoMsg = gotBonus ? '📒 단어 노트에 저장! +50 XP 대박 보너스!' : '📒 단어 노트에 수정 저장했어요! (보너스는 단어마다 1번)';
+  st.memoMsgCls = 'ok';
+  var count = noteState.length;
+  var newBadge = null;
+  NOTE_BADGES.forEach(function(b){ if(prevCount < b.n && count >= b.n) newBadge = b; });
+  st.memoBadge = newBadge || st.memoBadge || null;
+  renderStep(true);
+  celebrateSentence(step, t, {gotBonus: gotBonus, unlocked: newBadge, count: count});
+  if(newBadge) toast(newBadge.ico + ' ' + newBadge.n + '문장 뱃지 획득! ' + newBadge.name);
+  else if(gotBonus) toast('📒 단어 노트 저장! +50 XP 대박 보너스! ✨');
+}
+function celebrateSentence(step, t, info){
+  sfxFanfare();
+  launchConfetti();
+  var mainText = '🎉 나만의 문장 완성! ' + (info.gotBonus ? '+50 XP' : '수정 저장');
+  var sub = info.unlocked ? (info.unlocked.ico + ' ' + info.unlocked.n + '문장 뱃지 획득! ' + info.unlocked.name) : ('📒 여준이 단어 노트 ' + info.count + '문장');
+  showCelebrateBanner(mainText, sub);
 }
 
 function htmlBlock(step){
@@ -2651,6 +3111,7 @@ function canAdvance(step){
     case 'hanjaQuiz': case 'textbookQuiz': return !!st.solved;
     case 'block': return !!st.solved;
     case 'trace': return !!st.done;
+    case 'infer': return (step.kind === 'C') ? true : !!st.solved;
     case 'match': return !!st.solved;
   }
   return true;
@@ -2680,10 +3141,14 @@ function updateBar(){
     case 'hanjaQuiz': case 'textbookQuiz': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '보기를 골라 봐요'; break;
     case 'block': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '타일을 순서대로 눌러 봐요'; break;
     case 'trace': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : ('✍️ ' + (st.rep || 0) + '/5 완료 · ' + (TRACE_REPS - (st.rep || 0)) + '번 더 써요'); break;
+    case 'infer':
+      if(step.kind === 'C') label = last ? '학습 마치기 🎉' : '다음 ▶';
+      else label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '보기를 골라 봐요';
+      break;
     case 'match': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '짝을 모두 찾아 봐요'; break;
   }
   // v3.1: 듣기 게이트 + 만남 카드 필순 게이트 + 따라 쓰기 5회 게이트는 열리면 초록 버튼
-  var openable = gate || step.type === 'meet' || step.type === 'trace';
+  var openable = gate || step.type === 'meet' || step.type === 'trace' || (step.type === 'infer' && step.kind !== 'C');
   var cls = 'gbtn primary' + (openable && can ? ' open' : '');
   if(step.type === 'meet' && can){
     bar.classList.add('has-cheer');
@@ -3264,14 +3729,14 @@ function closeModal(){
 function guideModal(){
   openModal(
     '<h2>🧭 학습 안내</h2>' +
-    '<p><b>여준이 한문 1호선 v3.3</b>은 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요. <b>안 배운 한자는 절대 퀴즈에 나오지 않아요!</b></p>' +
-    '<h3>매일 시작: 🌅 어제 배운 한자 가볍게 보기 (v3.3)</h3>' +
+    '<p><b>여준이 한문 1호선 v4</b>는 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요. <b>안 배운 한자는 절대 퀴즈에 나오지 않아요!</b></p>' +
+    '<h3>매일 시작: 🌅 어제 배운 한자 가볍게 보기</h3>' +
     '<p>Day 2부터는 세션 맨 앞에서 <b>어제 배운 한자 3~4자</b>를 <b>쓰기 없이</b> 카드 누르기(한자 ↔ 훈·음)로 가볍게 훑고 오늘 진도로 넘어가요. 5일마다(Day 5·10·…·40)는 <b>🗓️ 주간 복습 · 지금까지 배운 한자</b>로 배운 전체에서 뽑은 10~12문항 탭 퀴즈와 짝맞추기 1회를 먼저 해요. 홈·노선도의 <b>🗓️ 눈으로 전체 복습</b> 버튼으로 언제든 쓰기 없이 배운 글자를 훑을 수 있어요.</p>' +
-    '<h3>한 글자 패키지로 배워요 (상단 배지로 현재 단계를 보여 줘요)</h3>' +
+    '<h3>한 글자 묶음으로 배워요 (상단 배지로 현재 단계를 보여 줘요)</h3>' +
     '<ol>' +
-      '<li><b>① 만남 카드 · 눈도장 찍기 (👀 먼저 배워요)</b>: 한자를 1글자씩 크게 만나요. <b>큰 칸에서 필순이 저절로 1번 그려지고, 획순 번호(1, 2, 3…)가 함께 보여요</b> — 지금 그리는 획은 주황, 다 그린 획은 연하게, 다 그리면 전체 번호가 초록으로 남아요. 아래 <b>필순 완료 + 듣기(0.82x·0.62x) 완료</b>를 <b>둘 다</b> 해야 ‘알겠어요’가 열려요(↻ 다시 보기도 있어요). 소리·뜻과 이야기·쓰이는 곳도 함께 보고, 이미 다 본 글자는 다시 만나면 바로 열려요.</li>' +
-      '<li><b>② 바로 이어서 5회 따라 쓰기 (✍️ 5회 챌린지)</b>: 만남 카드 바로 뒤에 손가락으로 <b>5번</b> 따라 써요. 1~2회차는 진한 가이드선 + 첫 획 힌트, 3~4회차는 연한 가이드선, 5회차는 가이드선 없이 십자선만! 막히면 💡 다음 획 힌트를 누르면 돼요. <b>5/5를 채워야 ‘다음 ▶’이 열려요</b>(건너뛰기 없음).</li>' +
-      '<li><b>③ 눈으로 반복 익히기 (🎮 반복해서 눈에 익혀요)</b>: 2~3글자 패키지가 모이면 방금 배운 글자만으로 <b>한자→훈·음</b>, <b>훈·음→한자</b>, <b>짝 맞추기</b>를 반복하고, 배운 글자로 만든 <b>단어·성어</b>는 글자 풀이를 먼저 본 뒤 블록으로 조립해요. 교과서 확인 퀴즈도 이 단계에 나와요(보기까지 전부 배운 것만!).</li>' +
+      '<li><b>① 만남 카드 · 눈도장 찍기 (👀 먼저 배워요)</b>: 한자를 1글자씩 크게 만나요. <b>큰 칸에서 필순이 저절로 1번 그려지고, 획순 번호(1, 2, 3…)가 함께 보여요</b> — 지금 그리는 획은 주황, 다 그린 획은 연하게, 다 그리면 전체 번호가 초록으로 남아요. 아래 <b>필순 완료 + 듣기(0.82x·0.62x) 완료</b>를 <b>둘 다</b> 해야 ‘알겠어요’가 열려요(↻ 다시 보기도 있어요). 소리·뜻과 이야기·쓰이는 곳, 오늘의 단어 탐정 예고도 함께 보고, 이미 다 본 글자는 다시 만나면 바로 열려요.</li>' +
+      '<li><b>② 눈으로 반복 익히기 (🎮 반복 + 🔍 단어 탐정)</b>: 2~3글자 묶음이 모이면 방금 배운 글자만으로 <b>한자→훈·음</b>, <b>훈·음→한자</b>, <b>짝 맞추기</b>를 반복한 다음 <b>🔍 단어 탐정 유추</b> 카드가 나와요. 배운 글자로 만든 <b>단어·성어</b>는 글자 풀이를 먼저 본 뒤 블록으로 조립해요. 교과서 확인 퀴즈도 이 단계에 나와요(보기까지 전부 배운 것만!).</li>' +
+      '<li><b>✍️ 한자 쓰기는 선택</b>: 필수 5회 따라 쓰기는 없어요. 쓰고 싶을 때만 만남 카드의 <b>✍️ 한 번 써 보기 (선택)</b> 버튼을 누르면 획순 번호가 보이는 따라쓰기 시트가 열려요.</li>' +
       '<li>틀려도 빨간 X·감점·타이머·하트가 없어요. 2~3문제 뒤에 <b>같은 문제를 다시 만나</b> 맞혀 보면 돼요.</li>' +
       '<li>한 번에 못 맞힌 한자는 <b>🔁 헷갈린 한자 복습</b>에 자동으로 모여요. 홈에서 한 번에 다시 시작할 수 있어요.</li>' +
       '<li>Day를 마치면 도장이 <b>자동으로</b> 찍혀요. 종이 워크북을 했거나 엄마가 확인해 준 날은 <b>🎫 40일 도장판</b>에서 칸을 눌러 <b>수동 도장</b>(✋)을 찍어요.</li>' +
@@ -3284,10 +3749,15 @@ function guideModal(){
       '<li><b>4역 이야기와 성어</b> (Day 31~40) — Ⅳ단원: 성어 15개(겉뜻·속뜻·유래·예문) + 종합 복습</li>' +
     '</ul>' +
     '<h3>✍️ 필순 도감</h3>' +
-    '<p>219자를 1역~4역 단원별로 모았어요. 아무 글자나 누르면 <b>필순 애니메이션</b>(보통·천천히)과 <b>따라 쓰기</b>, 소리, 쓰이는 단어가 바로 열려요.</p>' +
+    '<p>219자를 1역~4역 단원별로 모았어요. 글자를 누르면 <b>필순 애니메이션</b>(보통·천천히)이 열리고, 오른쪽 아래 <b>✍️</b>를 누르면 <b>한 번 써 보기(선택)</b>로 소리·쓰이는 단어와 함께 가볍게 써 볼 수 있어요.</p>' +
+    '<h3>✏️ 한자 쓰기는 ‘하고 싶을 때만’ (v4)</h3>' +
+    '<p>필수 따라 쓰기를 없앴어요. <b>만남 카드</b> 아래의 <b>✍️ 한 번 써 보기 (선택 · 안 써도 OK!)</b> 버튼이나 <b>필순 도감</b> 글자칸의 <b>✍️</b>를 누르면, 획순 번호(1, 2, 3…)가 보이는 따라쓰기 시트가 열려 가법게 한 번 써 볼 수 있어요.</p>' +
+    '<h3>🔍 단어 탐정 유추 (v4)</h3>' +
+    '<p>2~3글자 묶음의 눈 반복 게임 뒤에는 <b>🔍 단어 탐정</b> 카드가 나와요 — ① <b>공통 글자 뜻 유추</b>(🚇 출구·출발·일출 → 出은 어떤 뜻?), ② <b>문장 빈칸 탐정</b>(⚖️ 법률·변호사 예문 빈칸에 들어갈 단어 고르기 + 듣기 따라 읽기), ③ <b>예문 따라 읽기 &amp; ✏️ 내 예문</b>! 파생단어에는 <b>🚇 지하철·버스</b> / <b>⚖️ 법률·변호사</b> / <b>🏠 생활·교과</b> 태그가 붙어요. 보기에는 배운 글자·단어만 나와요.</p>' +
+    '<p><b>✏️ 내 예문 한 줄 써 보기(선택)</b>: 쓰고 싶을 때만 적으면 <b>📒 여준이 단어 노트</b>에 저장되고 홈에서 모아 볼 수 있어요. 처음 저장하는 단어마다 <b>+50 XP 대박 보너스</b> + 팡팡 색종이 축하! 1문장 첫 작가 → 3문장 말랑 작가 → 5문장 단어 탐정 → 10문장 문장 마스터 → 20문장 변호사 작가 뱃지가 열려요.</p>' +
     '<h3>꼭 알아 두세요</h3>' +
     '<ul>' +
-      '<li>공부 기록은 <b>이 기기 브라우저에만</b> 저장돼요. ⚙️에서 JSON 백업·복원을 할 수 있어요.</li>' +
+      '<li>공부 기록·단어 노트는 <b>이 기기 브라우저에만</b> 저장돼요. ⚙️에서 JSON 백업·복원을 할 수 있어요.</li>' +
       '<li>내용은 <b>미래엔 중학교 한문(2022 개정) Ⅰ~Ⅳ단원</b> 교과서를 판독해 정리한 텍스트 데이터만 썼어요. 교과서 스캔 이미지·본문 PDF는 넣지 않았어요.</li>' +
       '<li>교과서에 畫耕夜讀처럼 인쇄된 부분은 표준형 <b>晝耕夜讀</b>으로 보여 주고 작은 안내를 붙였어요. 확실하지 않은 짜임은 “참고”로 표시했어요.</li>' +
       '<li>필순 벡터는 MakeMeAHanzi(중국 표준 자형) 데이터라 한국어문회·교과서 획수와 1획 정도 다를 수 있어요. 다른 글자는 작은 안내로 표시해요.</li>' +
@@ -3297,7 +3767,7 @@ function guideModal(){
   );
 }
 function backupJSON(){
-  return JSON.stringify({app:'yeojun-hanmun', v:3, exportedAt:new Date().toISOString(), stamp40: stampState, progress: progState, srs: srsState});
+  return JSON.stringify({app:'yeojun-hanmun', v:4, exportedAt:new Date().toISOString(), stamp40: stampState, progress: progState, srs: srsState, sentences: noteState});
 }
 function settingsModal(){
   openModal(
@@ -3310,7 +3780,7 @@ function settingsModal(){
     '<button class="btn warm" style="width:100%;margin-top:8px" data-act="restore:apply">복원하기</button>' +
     '<h3>처음부터</h3>' +
     '<button class="btn ghost danger" style="width:100%" data-act="reset:all">전체 초기화 (도장·연습 기록·복습함 모두 지움)</button>' +
-    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v3.3 (만남 카드 획순 번호 + 필순·듣기 게이트 + 전날/주간 눈 복습 · 2026-12-25)</p>' +
+    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2 · yeojun_hanmun_sentences_v1<br>여준이 한문 1호선 v4 (쓰기 선택 + 🔍 단어 탐정 유추 + 📒 여준이 단어 노트 · 2026-12-25)</p>' +
     '<button class="btn primary big close" data-act="modal:close">닫기</button>'
   );
 }
@@ -3350,7 +3820,8 @@ function applyRestore(){
   if(!ok) return;
   stampState = {v:1, stamps: st.stamps || {}};
   saveStamp();
-  if(pg && typeof pg === 'object'){ progState = {v:1, perf: pg.perf || {journal:0, formation:0}, lastDayDone: pg.lastDayDone || null, xp: (typeof pg.xp === 'number' ? pg.xp : 0), metSeen: (pg.metSeen && typeof pg.metSeen === 'object') ? pg.metSeen : {}, metListened: (pg.metListened && typeof pg.metListened === 'object') ? pg.metListened : {}}; saveProg(); }
+  if(pg && typeof pg === 'object'){ progState = {v:1, perf: pg.perf || {journal:0, formation:0}, lastDayDone: pg.lastDayDone || null, xp: (typeof pg.xp === 'number' ? pg.xp : 0), metSeen: (pg.metSeen && typeof pg.metSeen === 'object') ? pg.metSeen : {}, metListened: (pg.metListened && typeof pg.metListened === 'object') ? pg.metListened : {}, noteBonus: (pg.noteBonus && typeof pg.noteBonus === 'object') ? pg.noteBonus : {}}; saveProg(); }
+  if(Array.isArray(obj.sentences)){ noteState = obj.sentences.filter(function(x){ return x && typeof x.sentence === 'string' && x.sentence; }); saveNote(); }
   if(obj.srs && obj.srs.chars && typeof obj.srs.chars === 'object'){ srsState = {v:2, chars: obj.srs.chars, updated: new Date().toISOString()}; saveSrs(); }
   closeModal();
   if(curView === 'home') renderHome();
@@ -3364,8 +3835,9 @@ function resetAll(){
   try{ ok = window.confirm('도장과 연습 기록, 복습함을 모두 지울까요? 되돌릴 수 없어요.'); }catch(e){ ok = true; }
   if(!ok) return;
   stampState = {v:1, stamps:{}};
-  progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}, metListened:{}};
+  progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}, metListened:{}, noteBonus:{}};
   srsState = {v:2, chars:{}, updated:null};
+  noteState = []; saveNote();
   saveStamp(); saveProg(); saveSrs();
   closeModal();
   if(curView === 'home') renderHome(); else if(curView === 'stamp') renderStamp(); else if(curView === 'map') renderMap(); else if(curView === 'dict') renderDict();
@@ -3403,6 +3875,11 @@ document.addEventListener('click', function(e){
     case 'home:eyesReview': startEyesReviewSession(); break;
     case 'map:eyesReview': startEyesReviewSession(); break;
     case 'dict:open': openStrokeSheet(t.getAttribute('data-char'), 'anim', {list:DICT_LIST}); break;
+    case 'dict:write': openStrokeSheet(t.getAttribute('data-char'), 'trace', {list:DICT_LIST}); break;
+    case 'note:open': noteModal(); break;
+    case 'infer:choice': onInferChoice(parseInt(t.getAttribute('data-i'), 10)); break;
+    case 'infer:memo': onInferMemo(); break;
+    case 'infer:save': onInferSave(); break;
     case 'map:toggle': { var sid = parseInt(t.getAttribute('data-st'), 10); mapOpen[sid] = !mapOpen[sid]; renderMap(); break; }
     case 'map:day': startDay(parseInt(t.getAttribute('data-day'), 10)); break;
     case 'map:subq': startSubq(); break;
@@ -3463,6 +3940,12 @@ document.addEventListener('click', function(e){
     case 'reset:all': resetAll(); break;
   }
 });
+document.addEventListener('input', function(e){
+  var el = e.target;
+  if(el && el.id === 'memoInput' && sess && sess.cur && sess.cur.step && sess.cur.step.type === 'infer'){
+    ensureSt(sess.cur.step).memoText = el.value;
+  }
+});
 document.addEventListener('keydown', function(e){ if(e.key === 'Escape'){ if($('modalBg') && !$('modalBg').classList.contains('hidden')) closeModal(); if(sheetS) closeSheet(); } });
 
 /* ---------- init ---------- */
@@ -3476,37 +3959,34 @@ if('serviceWorker' in navigator && /^https?:/.test(location.protocol) && locatio
 
 /* ---------- v3 전수 감사 (화면에는 안 보임) ---------- */
 // Day 1~40 큐를 모두 만들어, '안 배운 한자 보기 0건' · '쓰기 전 눈 인식 0건' · '내용 누락 0건'을 검사한다.
-function auditV3All(){
+function auditV4All(){
   ensureSeen();
   var res = {
-    version: 'v3.3',
+    version: 'v4',
     unseen_distractor_count: 0,
+    required_trace_count: 0,
+    required_trace_detail: [],
     write_before_meet_count: 0,
     write_before_meet_detail: [],
     meet_without_trace_count: 0,
-    meet_without_trace_detail: [],
     high_stroke_meet_detail: [],
-    // v3.3: 쓰기 없는 눈 복습 (전날 워밍업 · 5일마다 주간 전체 복습) 감사
     review: {warmup_days: [], weekly_days: [], warmup_quiz_total: 0, weekly_quiz_total: 0, weekly_match_total: 0, missing: [], position_violation: [], write_steps: 0, unseen: []},
     review_violation_count: 0,
-    // v3 규칙 '따라쓰기는 눈 인식 퀴즈 뒤'는 v3.1 '한 글자 패키지(만남 → 바로 5회 따라쓰기)'로 대체됨.
-    // 아래 legacy 값은 참고용(패키지 순서상 구조적으로 >0)이고 위반 집계(violation_count)에는 넣지 않는다.
     legacy_write_before_recognize_count: 0,
     write_before_recognize_count: 0,
-    unseen_detail: [],
-    write_detail: [],
-    concept_detail: [],
-    phase_detail: [],
-    target_detail: [],
+    unseen_detail: [], write_detail: [], concept_detail: [], phase_detail: [], target_detail: [],
     sanitized_replaced: 0, sanitized_dropped: 0, sanitized_quizzes: 0,
-    short_option_quiz: [],
-    exposure_fail: [],
-    days: []
+    short_option_quiz: [], exposure_fail: [], days: [],
+    // v4: 🔍 단어 탐정 유추 감사
+    infer: {total: 0, by_kind: {A:0, B:0, C:0}, by_day: {}, missing_days: [], issues: [], unseen_options: [], alpha_no_derived: []},
+    infer_violation_count: 0,
+    derived: null
   };
   var taught = {}, recognized = {}, wordsSeen = {}, idiomsSeen = {}, covered = {};
   var allMeets = {}, blockWords = {}, blockIdioms = {}, wordBlocks = 0, idiomBlocks = 0, quizCount = 0;
   function unseen(dayNum, where, ch){ res.unseen_detail.push({day: dayNum, where: where, char: ch}); }
   function conceptViol(dayNum, term, where){ res.concept_detail.push({day: dayNum, where: where, term: term}); }
+  function inferIssue(dayNum, char, kind, msg){ res.infer.issues.push({day: dayNum, char: char, kind: kind, msg: msg}); }
 
   for(var day = 1; day <= DATA.days.length; day++){
     var d = DATA.days[day-1];
@@ -3550,7 +4030,7 @@ function auditV3All(){
     var todayHanja = d.items.filter(function(it){ return it.k === 'hanja'; }).map(function(it){ return it.c; });
     var expo = {};
     todayHanja.forEach(function(c){ expo[c] = {a:0, b:0, match:0}; });
-    var dayStat = {day:day, steps:q.length, phase1:0, phase2:0, phase3:0, traces:[], primers:[], quiz:(d.quiz||[]).length, replaced:0, dropped:0, meets:0, blocks:0};
+    var dayStat = {day:day, steps:q.length, phase1:0, phase2:0, phase3:0, traces:[], primers:[], quiz:(d.quiz||[]).length, replaced:0, dropped:0, meets:0, blocks:0, infer:0};
     q.forEach(function(step, qi){
       if(step.phase === 1) dayStat.phase1++; else if(step.phase === 2) dayStat.phase2++; else if(step.phase === 3) dayStat.phase3++;
       if(!step.phase) res.phase_detail.push({day:day, step:step.type, msg:'phase 없음'});
@@ -3621,7 +4101,6 @@ function auditV3All(){
           if(t === 'hanja_hun' || t === 'hanja_eum' || t === 'hanja_pr'){
             if(!taught[tgt]) res.target_detail.push({day:day, step:t, c:tgt, msg:'안 배운 글자 문제'});
             recognized[tgt] = 1;
-            if(t === 'hanja_eum' || t === 'hanja_hun'){ /* 글자 인식 확인 */ }
           } else {
             if(!wordsSeen[tgt]) res.target_detail.push({day:day, step:t, w:tgt, msg:'안 배운 단어·성어 문제'});
             tgt.split('').forEach(function(ch){ if(charBase(ch) && !taught[ch]) unseen(day, t + ':target:' + tgt, ch); });
@@ -3645,35 +4124,67 @@ function auditV3All(){
           break;
         }
         case 'trace': {
+          // v4: 세션 필수 따라쓰기 0건이어야 한다
           dayStat.traces.push(step.char);
-          // v3.1 패키지 규칙: 따라쓰기는 반드시 같은 글자의 만남 카드 '바로 뒤'에 온다
-          var pv = qi > 0 ? q[qi - 1] : null;
-          if(!(pv && pv.type === 'meet' && pv.char === step.char)) res.write_before_meet_detail.push({day:day, char:step.char, prev: pv ? pv.type : null, msg:'따라쓰기가 같은 글자 만남 카드 바로 뒤가 아님'});
-          if(!taught[step.char]) res.target_detail.push({day:day, step:'trace', c:step.char, msg:'만남 없이 따라쓰기'});
-          if(!(taught[step.char] && recognized[step.char])) res.write_detail.push({day:day, char:step.char, taught:!!taught[step.char], recognized:!!recognized[step.char]});
+          res.required_trace_detail.push({day:day, char:step.char, msg:'v4 세션에 필수 따라쓰기(trace)가 남아 있음'});
+          break;
+        }
+        case 'infer': {
+          dayStat.infer++;
+          res.infer.total++;
+          res.infer.by_kind[step.kind] = (res.infer.by_kind[step.kind] || 0) + 1;
+          res.infer.by_day[day] = (res.infer.by_day[day] || 0) + 1;
+          var ich = step.char;
+          if(!taught[ich]) inferIssue(day, ich, step.kind, '안 배운 글자로 유추 카드');
+          if(!CHAR_INDEX[ich]) inferIssue(day, ich, step.kind, '교과서 219자 밖 글자');
+          var dws = derivedOf(ich);
+          if(!dws.length) res.infer.alpha_no_derived.push({day:day, char:ich});
+          if(step.kind === 'A'){
+            var baseH = CHAR_INDEX[ich] ? CHAR_INDEX[ich].hun : '';
+            if((step.options || []).length < 2 || (step.options || []).length > 3) inferIssue(day, ich, 'A', '보기 개수가 2~3개가 아님: ' + (step.options || []).length);
+            if(step.options && step.options[step.answer] !== baseH) inferIssue(day, ich, 'A', '정답 라벨이 훈과 다름: ' + (step.options ? step.options[step.answer] : '') + ' / ' + baseH);
+            (step.options || []).forEach(function(lbl){
+              var cs = HUN_CHARS[lbl] || [];
+              var okSeen = cs.some(function(ch){ return taught[ch]; });
+              if(!okSeen) res.infer.unseen_options.push({day:day, char:ich, label:lbl});
+            });
+            (step.words || []).forEach(function(dw){
+              if(dws.indexOf(dw) < 0) inferIssue(day, ich, 'A', '파생단어 DB 밖 단어: ' + dw.w);
+            });
+            if((step.words || []).length < 2) inferIssue(day, ich, 'A', '유추 단어가 2개 미만');
+          } else if(step.kind === 'B'){
+            var tg = step.target || {};
+            var dww = dws.map(function(x){ return x.w; });
+            if(dww.indexOf(tg.w) < 0) inferIssue(day, ich, 'B', 'target 이 파생단어 DB 밖: ' + tg.w);
+            if(String(tg.ex || '').indexOf(tg.w) < 0) inferIssue(day, ich, 'B', '예문에 target 단어 없음: ' + tg.w);
+            if((step.options || []).length < 2) inferIssue(day, ich, 'B', '보기가 2개 미만');
+            if(step.options && step.options[step.answer] !== tg.w) inferIssue(day, ich, 'B', '정답 위치 불일치');
+            (step.options || []).forEach(function(o){ if(dww.indexOf(o) < 0) inferIssue(day, ich, 'B', '보기가 이 글자의 파생단어가 아님: ' + o); });
+            var dup = {}; (step.options || []).forEach(function(o){ if(dup[o]) inferIssue(day, ich, 'B', '보기 중복: ' + o); dup[o] = 1; });
+          } else if(step.kind === 'C'){
+            var tgc = step.target || {};
+            var dwwc = dws.map(function(x){ return x.w; });
+            if(dwwc.indexOf(tgc.w) < 0) inferIssue(day, ich, 'C', 'target 이 파생단어 DB 밖: ' + tgc.w);
+            if(String(tgc.ex || '').indexOf(tgc.w) < 0) inferIssue(day, ich, 'C', '예문에 target 단어 없음: ' + tgc.w);
+            if(!(step.words && step.words.length)) inferIssue(day, ich, 'C', '파생단어 목록 없음');
+          } else {
+            inferIssue(day, ich, step.kind, '알 수 없는 유추 유형');
+          }
           break;
         }
       }
     });
-    // 만남 카드가 한 글자 패키지로 완결되는지: 따라쓰기 가능(필순 데이터·13획 이하) 글자는 바로 뒤에 trace가 있어야 한다
-    for(var qi2 = 0; qi2 < q.length; qi2++){
-      var ms = q[qi2];
-      if(ms.type !== 'meet') continue;
-      if(traceEligible(ms.char)){
-        if(!(q[qi2 + 1] && q[qi2 + 1].type === 'trace' && q[qi2 + 1].char === ms.char)) res.meet_without_trace_detail.push({day:day, char:ms.char, msg:'만남 카드 바로 뒤에 따라쓰기 없음'});
-      } else {
-        res.high_stroke_meet_detail.push({day:day, char:ms.char, strokes: strokeCount(ms.char)});
-      }
-    }
     todayHanja.forEach(function(c){
       var e = expo[c] || {};
       if(!(e.a >= 1 && e.b >= 1) || ((e.a || 0) + (e.b || 0) + (e.match || 0)) < 3) res.exposure_fail.push({day:day, char:c, a:e.a||0, b:e.b||0, match:e.match||0});
     });
     res.days.push(dayStat);
   }
-  res.unseen_distractor_count = res.unseen_detail.length;
-  res.write_before_meet_count = res.write_before_meet_detail.length;
-  res.meet_without_trace_count = res.meet_without_trace_detail.length;
+  for(var dd2 = 1; dd2 <= DATA.days.length; dd2++){ if(!res.infer.by_day[dd2]) res.infer.missing_days.push(dd2); }
+  res.unseen_distractor_count = res.unseen_detail.length + res.infer.unseen_options.length;
+  res.required_trace_count = res.required_trace_detail.length;
+  res.write_before_meet_count = 0;
+  res.meet_without_trace_count = 0;
   res.legacy_write_before_recognize_count = res.write_detail.length;
   res.write_before_recognize_count = res.write_detail.length;
   res.concept_violation_count = res.concept_detail.length;
@@ -3681,8 +4192,7 @@ function auditV3All(){
   res.target_unseen_count = res.target_detail.length;
   res.exposure_fail_count = res.exposure_fail.length;
   res.short_option_quiz_count = res.short_option_quiz.length;
-  // v3.1 감사 위반 합계 (legacy write_before_recognize는 제외 — 새 패키지 규칙으로 대체됨)
-  res.violation_count = res.unseen_distractor_count + res.write_before_meet_count + res.meet_without_trace_count + res.concept_violation_count + res.phase_order_violation_count + res.target_unseen_count + res.exposure_fail_count + res.short_option_quiz_count;
+  res.violation_count = res.unseen_distractor_count + res.required_trace_count + res.concept_violation_count + res.phase_order_violation_count + res.target_unseen_count + res.exposure_fail_count + res.short_option_quiz_count;
   res.review.warmup_day_count = res.review.warmup_days.length;
   res.review.weekly_day_count = res.review.weekly_days.length;
   res.review.missing_count = res.review.missing.length;
@@ -3690,27 +4200,70 @@ function auditV3All(){
   res.review.unseen_count = res.review.unseen.length;
   res.review_violation_count = res.review.missing_count + res.review.position_violation_count + res.review.write_steps + res.review.unseen_count;
   res.violation_count += res.review_violation_count;
+  // v4: 🔍 단어 탐정 감사 합계
+  res.infer.issues_count = res.infer.issues.length;
+  res.infer.unseen_options_count = res.infer.unseen_options.length;
+  res.infer.missing_days_count = res.infer.missing_days.length;
+  res.infer.alpha_no_derived_count = res.infer.alpha_no_derived.length;
+  res.infer_violation_count = res.infer.issues_count + res.infer.unseen_options_count + res.infer.missing_days_count;
+  res.violation_count += res.infer_violation_count;
 
+  // 교과서 누락 0건 확인
   var dayWordItems = []; var dayIdiomItems = {};
   DATA.days.forEach(function(dd){ dd.items.forEach(function(it){ if(it.k === 'word') dayWordItems.push(it.w); else if(it.k === 'idiom') dayIdiomItems[it.w] = 1; }); });
   var wordItemUnique = {}; dayWordItems.forEach(function(w){ wordItemUnique[w] = 1; });
   var missingChars = DICT_LIST.filter(function(c){ return !allMeets[c]; });
   var missingWords = Object.keys(wordItemUnique).filter(function(w){ return !blockWords[w]; });
   var missingIdioms = Object.keys(dayIdiomItems).filter(function(w){ return !blockIdioms[w]; });
+  var vocabUnique = {};
+  VOCAB_LIST.forEach(function(v){ vocabUnique[v.w] = 1; });
+  var idiomVocab = VOCAB_LIST.filter(function(v){ return v.t === 'idiom'; }).map(function(v){ return v.w; });
   res.content = {
     dictChars: DICT_LIST.length, charsMet: DICT_LIST.length - missingChars.length, missingChars: missingChars,
+    textbookHanjaTotal: DICT_LIST.length,
     extraWordChars: Object.keys(allMeets).filter(function(c){ return !CHAR_INDEX[c]; }).sort(),
+    vocabTotal: VOCAB_LIST.length, vocabUnique: Object.keys(vocabUnique).length, vocabWords: Object.keys(vocabUnique).filter(function(w){ return vocabTypeOf(w) !== 'idiom'; }).length,
+    idiomVocabTotal: idiomVocab.length,
     wordItemOccurrences: dayWordItems.length, uniqueWordItems: Object.keys(wordItemUnique).length, wordBlocks: wordBlocks, missingWords: missingWords,
     idiomCount: Object.keys(dayIdiomItems).length, idiomBlocks: idiomBlocks, missingIdioms: missingIdioms,
     textbookQuizQuestions: quizCount,
     traceSteps: res.days.reduce(function(a, x){ return a + x.traces.length; }, 0),
-    traceRequiredReps: TRACE_REPS,
-    totalWritesRequired: res.days.reduce(function(a, x){ return a + x.traces.length; }, 0) * TRACE_REPS,
+    traceRequiredReps: 0,
+    totalWritesRequired: 0,
     meetsTotal: res.days.reduce(function(a, x){ return a + x.meets; }, 0),
     meetsWithoutTraceHighStroke: res.high_stroke_meet_detail.length,
-    daysMissingPhase: res.days.filter(function(x){ return !(x.phase1 > 0 && x.phase2 > 0 && x.phase3 > 0); }).map(function(x){ return x.day; })
+    inferTotal: res.infer.total,
+    daysWithInfer: Object.keys(res.infer.by_day).length,
+    daysMissingPhase: res.days.filter(function(x){ return !(x.phase1 > 0 && x.phase2 > 0); }).map(function(x){ return x.day; })
   };
+
+  // v4: 파생단어 DB 감사
+  var dstat = {charCount: Object.keys(DERIVED).length, coreTotal: DICT_LIST.length, coreCovered: 0, extraCovered: 0, missingCore: [], missingExtra: [], wordCount: 0,
+    subwayTagged: 0, lawTagged: 0, lifeTagged: 0, uniqueSubway: 0, uniqueLaw: 0, lowWords: [], badPos: []};
+  var subSet = {}, lawSet = {};
+  function tallyDerived(c, isCore){
+    var ws = derivedOf(c);
+    if(!ws.length){ if(isCore) dstat.missingCore.push(c); else dstat.missingExtra.push(c); return; }
+    if(isCore) dstat.coreCovered++; else dstat.extraCovered++;
+    if(ws.length < 2) dstat.lowWords.push({char:c, n:ws.length});
+    ws.forEach(function(dw){
+      dstat.wordCount++;
+      if(dw.tag === 'subway'){ dstat.subwayTagged++; subSet[dw.w] = 1; }
+      else if(dw.tag === 'law'){ dstat.lawTagged++; lawSet[dw.w] = 1; }
+      else dstat.lifeTagged++;
+      if(dw.w.charAt(dw.pos) === undefined) dstat.badPos.push({char:c, word:dw.w});
+    });
+  }
+  DICT_LIST.forEach(function(c){ tallyDerived(c, true); });
+  Object.keys(WORD_EXTRA).forEach(function(c){ tallyDerived(c, false); });
+  dstat.uniqueSubway = Object.keys(subSet).length;
+  dstat.uniqueLaw = Object.keys(lawSet).length;
+  res.derived = dstat;
   return res;
+}
+function vocabTypeOf(w){
+  for(var i=0;i<VOCAB_LIST.length;i++){ if(VOCAB_LIST[i].w === w) return VOCAB_LIST[i].t; }
+  return 'word';
 }
 
 /* ---------- test hooks ---------- */
@@ -3719,7 +4272,7 @@ window.__hanmunTest = {
     return {
       curView: curView,
       sess: sess ? {mode: sess.mode, day: sess.day, idx: sess.idx, queueLen: sess.queue.length, finished: sess.finished, xp: sess.xp, combo: sess.combo, bestCombo: sess.bestCombo, firstTry: sess.firstTry, queue: sess.queue.map(function(s){ return s.type + (s.retry ? '*r' + (s.retryCount || 0) : '') + ':' + s.uid; })} : null,
-      srs: Object.keys(srsState.chars), stamps: stampState.stamps, prog: progState, sheetOpen: !!sheetS
+      srs: Object.keys(srsState.chars), stamps: stampState.stamps, prog: progState, sheetOpen: !!sheetS, noteCount: noteState.length, notes: noteState
     };
   },
   debugStep: function(){
@@ -3727,6 +4280,7 @@ window.__hanmunTest = {
     var step = sess.cur.step; var st = step.st || {};
     var out = {type: step.type, uid: step.uid, retry: !!step.retry, retryCount: step.retryCount || 0, solved: !!st.solved, revealed: !!st.revealed, done: !!st.done, skipped: !!st.skipped, wrongCount: st.wrongCount || 0, retryScheduled: !!st._retryScheduled};
     if(step.type === 'hanjaQuiz' || step.type === 'textbookQuiz'){ var info = getQuizInfo(step); out.answer = info.answer; out.options = info.options; }
+    if(step.type === 'infer'){ out.kind = step.kind; out.options = step.options || null; out.answer = (typeof step.answer === 'number') ? step.answer : null; out.words = (step.words || []).map(function(x){ return x.w; }); out.target = step.target || null; out.memoOpen = !!st.memoOpen; out.memoSaved = !!st.memoSaved; out.memoMsg = st.memoMsg || ''; out.memoText = st.memoText || ''; out.memoBadge = st.memoBadge || null; }
     if(step.type === 'block'){ var v = blockVocab(step); out.word = v.word; out.pool = st.pool ? st.pool.map(function(t){ return t.ch; }) : null; out.placed = st.placed || []; out.hintTile = st.hintTile; }
     if(step.type === 'trace'){ out.char = step.char; out.n = st.n; out.strokes = st.strokes || 0; out.msg = st.msg || ''; out.rep = st.rep || 0; out.writerRep = st.writerRep || 0; out.xpReps = st.xpReps || 0; }
     if(step.type === 'meet'){ out.meetDone = !!st.meetDone; out.meetWatched = meetWatched(step, st); out.listenDone = meetListenDone(step, st); out.ready = meetReady(step, st); }
@@ -3786,13 +4340,32 @@ window.__hanmunTest = {
   goHome: goHome,
   goDict: function(){ go('dict'); },
   addSrsTest: function(c){ addSrsChar(c); },
-  resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}, metListened:{}}; srsState = {v:2, chars:{}, updated:null}; saveStamp(); saveProg(); saveSrs(); },
+  resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}, metListened:{}, noteBonus:{}}; srsState = {v:2, chars:{}, updated:null}; noteState = []; saveNote(); saveStamp(); saveProg(); saveSrs(); },
   traceHintText: traceHintText,
   HZ: HZ,
   CHAR_INDEX: CHAR_INDEX,
   /* ---- 테스트 드라이버 (화면에는 안 보임) ---- */
   next: function(){ onSessionNext(); },
   answer: function(i){ if(sess && sess.cur && (sess.cur.step.type === 'hanjaQuiz' || sess.cur.step.type === 'textbookQuiz')) onChoice(i); else if(subS) onSubqChoice(i); },
+  inferChoice: function(i){ onInferChoice(i); },
+  inferMemo: function(){ onInferMemo(); },
+  inferSave: function(){ onInferSave(); },
+  setMemoText: function(t){ if(sess && sess.cur && sess.cur.step.type === 'infer'){ ensureSt(sess.cur.step).memoText = String(t || ''); var el = $('memoInput'); if(el) el.value = String(t || ''); } },
+  getInferInfo: function(){
+    if(!sess || !sess.cur || sess.cur.step.type !== 'infer') return null;
+    var step = sess.cur.step, st = ensureSt(step);
+    var b = $('gbar') ? $('gbar').querySelector('button') : null;
+    return {char: step.char, kind: step.kind, solved: !!st.solved, revealed: !!st.revealed, target: step.target || null, words: step.words || [], options: step.options || null, answer: (typeof step.answer === 'number') ? step.answer : null,
+      picks: st.picks || [], memoOpen: !!st.memoOpen, memoSaved: !!st.memoSaved, memoMsg: st.memoMsg || '', memoText: st.memoText || '', hasMemoInput: !!$('memoInput'), hasBonusPreview: !!$('memoBonusPreview'),
+      bonusAlready: step.target ? noteHasBonus(step.char, step.target.w) : false, label: document.querySelector('#viewSession .q-label') ? document.querySelector('#viewSession .q-label').textContent : null,
+      prompt: document.querySelector('#viewSession .q-prompt') ? document.querySelector('#viewSession .q-prompt').textContent : null,
+      sentence: document.querySelector('#viewSession .infer-sentence .ex-ko') ? document.querySelector('#viewSession .infer-sentence .ex-ko').textContent : null,
+      bar: b ? {text:b.textContent, disabled:b.disabled, cls:b.className} : null};
+  },
+  getNoteState: function(){ return {count: noteState.length, notes: noteState.slice(), badge: noteBadgeText(), bonusKeys: Object.keys(progState.noteBonus || {})}; },
+  getConfettiInfo: function(){ var c = $('confettiLayer'); var b = $('celebrateBanner'); return {canvas: !!c, banner: b ? b.textContent : null, bannerVisible: !!(b && b.parentNode)}; },
+  openNote: noteModal,
+  getMemoInputValue: function(){ var el = $('memoInput'); return el ? el.value : null; },
   blockTile: function(i){ onBlockTile(i); },
   blockHint: function(){ onBlockHint(); },
   matchTap: function(side, i){ onMatchTap(side, i); },
@@ -3898,7 +4471,8 @@ window.__hanmunTest = {
     return -1;
   },
   /* ---- v3: 3단계 배지 + 전수 감사 ---- */
-  auditV3: auditV3All,
+  auditV3: auditV4All,
+  auditV4: auditV4All,
   getPhase: function(){
     if(!sess || !sess.cur) return null;
     var step = sess.cur.step;
@@ -3922,6 +4496,7 @@ window.__hanmunTest = {
         if(s.type === 'block' || s.type === 'wordIntro' || s.type === 'idiomMean' || s.type === 'idiomStory'){ o.w = s.w; o.kind = s.kind; }
         if(s.type === 'textbookQuiz'){ o.q = {t:s.q.t, char:s.q.char, word:s.q.word, idiom:s.q.idiom, options:s.q.options, answer:s.q.answer}; }
         if(s.type === 'trace') o.char = s.char;
+        if(s.type === 'infer'){ o.char = s.char; o.kind = s.kind; o.target = s.target ? s.target.w : null; o.options = s.options || null; o.wordTags = s.kind === 'A' ? (s.words || []).map(function(x){ return x.tag; }) : [s.target ? s.target.tag : '']; o.targetTag = s.target ? s.target.tag : null; o.answer = (typeof s.answer === 'number') ? s.answer : null; }
         if(s.type === 'primer') o.terms = s.terms;
         if(s.type === 'concept') o.concept = s.l + '#' + s.i;
         if(s.type === 'review') o.review = s.u + '#' + s.i;

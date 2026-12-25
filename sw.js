@@ -1,9 +1,9 @@
-// 여준이 한문 1호선 v3.3 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
-// v3.3: 문서(index.html)는 network-first(새 버전을 빨리 받기), 앱 파일·데이터·아이콘은 cache-first
-// build: 2026-12-25 v3.3 만남 카드 획순 번호 배지 + 필순·듣기 게이트 + 전날/주간 눈 복습
-const CACHE = 'yeojun-hanmun-v3.3';
+// 여준이 한문 1호선 v4 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
+// v4: 쓰기 선택화 + 🔍 단어 탐정 유추(derived_words.js) + 📒 여준이 단어 노트
+// build: 2026-12-25 v4 필수 따라쓰기 제거(✍️ 한 번 써 보기 선택) · 파생단어 유추 · 내 예문 +50 XP 팡팡
+const CACHE = 'yeojun-hanmun-v4';
 const SHELL = [
-  './', './index.html', './app.css', './app.js',
+  './', './index.html', './app.css', './derived_words.js', './app.js',
   './hanzi-writer.min.js', './hanzi_data.js', './hanmun_data.js',
   './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'
 ];
