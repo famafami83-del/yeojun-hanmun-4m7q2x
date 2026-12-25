@@ -2032,17 +2032,27 @@ function htmlMeet(step){
   var st = ensureSt(step);
   var dws = derivedOf(step.char);
   SAY = {main: joinSpeech([h.hun + ' ' + h.eum, h.note || '']), sub: ''};
-  return '<div class="panel game-panel">' +
-    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
-    '<div class="meet-head">' +
-      '<div class="hanja-name"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + tokHtml(h.hun, 'main') + '</span><span class="hn-eum">' + tokHtml(h.eum, 'main') + '</span></div>' +
-      '<div class="chips"><span class="chip-tag">' + h.strokes + '획</span>' +
+  // v4.1: 훈이 긴 글자(예: '다르다, 사신 보내다')도 한 줄에 들어오게 글자 수에 맞춰 크기 조절
+  var hunLen = String(h.hun || '').replace(/[\s,]/g, '').length;
+  var hunFs = hunLen <= 4 ? 36 : (hunLen <= 5 ? 32 : (hunLen <= 7 ? 28 : 23));
+  return '<div class="panel game-panel meet-panel">' +
+    '<div class="meet-top">' +
+      '<div class="q-label meet-q">' + esc(cardLabel(step)) + '</div>' +
+      '<div class="meet-tags"><span class="chip-tag">' + h.strokes + '획</span>' +
         (h.principle ? '<span class="chip-tag pr">' + (/^교과서/.test(h.psrc || '') ? '' : '참고 · ') + esc(h.principle) + '</span>' : '') +
       '</div>' +
+    '</div>' +
+    '<div class="sound-row compact meet-sound">' +
+      '<button class="sound-btn" data-act="say" data-rate="' + RATE_MAIN + '" data-part="main">🔊 듣기</button>' +
+      '<button class="sound-btn slow" data-act="say" data-rate="' + RATE_SLOW + '" data-part="main">🐢 천천히</button>' +
     '</div>' +
     '<div class="stroke-stage meet-stage" id="meetStage"><div class="tian"></div><div class="writer-box" id="meetWriter"></div>' +
       '<svg class="stroke-nums" id="meetNums" aria-hidden="true"></svg>' +
       '<div class="stroke-count" id="meetCount">' + (hasStroke ? '0 / ' + n + '획' : '글자') + '</div><div class="sparkles" id="meetSparkles"></div></div>' +
+    '<div class="meet-mean"' + (h.note ? '' : ' id="speakMain"') + '>' +
+      '<span class="mm-hun" style="font-size:' + hunFs + 'px">' + tokHtml(h.hun, 'main') + '</span>' +
+      '<span class="mm-eum">' + tokHtml(h.eum, 'main') + '</span>' +
+    '</div>' +
     '<div class="meet-bar">' +
       '<span class="meet-hint" id="meetHint">필순이 저절로 그려져요</span>' +
       '<button class="meet-replay" id="meetReplay" data-act="meet:replay" disabled>↻ 다시 보기</button>' +
@@ -2053,7 +2063,6 @@ function htmlMeet(step){
     (dws.length ? '<div class="meet-derive"><b>🔍 오늘의 단어 탐정 예고</b><div class="dw-chips">' + dws.slice().sort(function(a,b){ return tagRank(a.tag) - tagRank(b.tag); }).slice(0,3).map(function(dw){ return '<span class="dw-chip">' + tagIcon(dw.tag) + ' ' + dwHtml(dw) + '</span>'; }).join('') + '</div></div>' : '') +
     (h.note ? '<div class="note-box" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
-    soundRow(false) +
     readCheer(step, st) +
     '</div>';
 }
@@ -2872,7 +2881,8 @@ function initMeetAnim(step){
   curRef.meetToken = token;
 
   function fallbackText(){
-    el.innerHTML = '<div class="hanja" style="font-size:150px;line-height:276px;text-align:center;width:100%;color:#1B2A4A">' + esc(char) + '</div>';
+    var hh = el.clientHeight || 252;
+    el.innerHTML = '<div class="hanja" style="font-size:' + Math.round(hh * 0.5) + 'px;line-height:' + hh + 'px;text-align:center;width:100%;color:#1B2A4A">' + esc(char) + '</div>';
   }
   function unlock(){
     markMeetWatched(step);
