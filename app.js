@@ -638,6 +638,7 @@ function renderSheet(){
         : '<button class="spd-replay" data-act="sheet:replay" style="margin:0">↻ 처음부터 다시 쓰기</button>') +
     '</div>' +
     '<div class="stroke-stage' + (s.done ? ' done' : '') + '" id="sheetStage"><div class="tian"></div><div class="writer-box" id="sheetWriter"></div>' +
+      '<svg class="stroke-nums" id="sheetNums" aria-hidden="true"></svg>' +
       '<div class="stroke-count" id="sheetCount">' + (s.mode === 'anim' ? '0 / ' + n + '획' : (s.strokes || 0) + ' / ' + n + '획') + '</div>' +
       '<div class="sparkles" id="sheetSparkles"></div></div>' +
     '<div class="trace-msg' + (s.msgCls ? ' ' + s.msgCls : '') + '" id="sheetMsg">' + esc(s.msg || (s.mode === 'anim' ? '획이 하나씩 그려져요. 순서를 눈으로 따라가 보세요!' : '연한 글씨를 따라 손가락으로 한 획씩 써 보세요.')) + '</div>' +
@@ -703,11 +704,13 @@ function startSheetTrace(){
   if(!HAS_HZ){ setSheetMsg('이 브라우저에서는 따라쓰기를 쓸 수 없어요.', ''); return; }
   var w = HanziWriter.create(el, s.char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
   s.writer = w;
+  snumInit('sheet', s.char, size, w, 1, 10);
   w.quiz({
     onCorrectStroke: function(d){
       if(!sheetS || sheetS.token !== token) return;
       var cnt = d.strokeNum + 1; sheetS.strokes = cnt;
       updateSheetCount(cnt + ' / ' + n + '획');
+      snumUpdate('sheet', cnt);
       setSheetMsg(cnt >= n ? '다 썼어요!' : (d.mistakesOnStroke === 0 ? '좋아요! 그 획이에요. 이어서 써 봐요.' : '맞았어요! 이어서 다음 획!'), 'ok');
       if(d.mistakesOnStroke === 0) sfxTick();
     },
@@ -724,6 +727,7 @@ function startSheetTrace(){
 function sheetTraceDone(skipped){
   var s = sheetS; if(!s) return;
   s.done = true; s.skipped = !!skipped;
+  snumUpdate('sheet', s.n);
   var stage = $('sheetStage'); if(stage) stage.classList.add('done');
   if(skipped){
     try{ if(s.writer){ s.writer.cancelQuiz(); s.writer.showCharacter({duration:150}); } }catch(e){}
@@ -761,6 +765,7 @@ function sheetHint(){
   if(!sheetS || !sheetS.writer) return;
   var w = sheetS.writer; var idx = currentStrokeIndex(w);
   try{ w.highlightStroke(idx); }catch(e){}
+  snumFlash('sheet', idx);
   setSheetMsg('반짝! 노란색 획을 따라 그려 봐요.', '');
 }
 function sheetSkip(){
@@ -1804,6 +1809,195 @@ function traceDotsHtml(rep, done){
   }
   return out;
 }
+/* ---------- v3.2: 따라쓰기 칸 획순 번호 배지 (medians 시작점 → SVG 오버레이) ----------
+   HanziWriter 좌표계(x 0~1024, y -124~900, y가 위로 증가)를 writer의 positioner와 똑같은
+   변환(translate(xOffset, height-yOffset) scale(scale,-scale))으로 화면 px에 옮겨,
+   각 획의 시작점(medians[i][0]) 바로 '뒤'(쓰는 방향의 반대쪽)에 번호 원을 놓는다.
+   빽빽한 글자(漢 14획·讀 22획 …)는 워크북 v2.1과 같은 가벼운 충돌 반발(collision repulsion)로
+   번호 원끼리 겹치지 않게 퍼뜨린다. 레이어는 pointer-events:none 이라 손가락 입력을 절대 막지 않는다. */
+var SNUM_CACHE = {};
+var SNUM_NS = 'http://www.w3.org/2000/svg';
+function snumScale(size){ return Math.max(0.7, size / 296); }
+function snumRadius(n, size){
+  var s = snumScale(size), r;
+  if(n <= 5) r = 12.4;
+  else if(n <= 8) r = 11.4;
+  else if(n <= 11) r = 10.2;
+  else if(n <= 14) r = 9.4;
+  else if(n <= 18) r = 8.5;
+  else r = 7.7;
+  return r * s;
+}
+function snumFontSize(n, size){
+  var s = snumScale(size);
+  if(n <= 5) return 13.2 * s;
+  if(n <= 8) return 12.4 * s;
+  if(n <= 14) return 11.2 * s;
+  if(n <= 18) return 10.2 * s;
+  return 9.4 * s;
+}
+function snumTransform(w, size, padding){
+  try{
+    if(w && w._positioner && w._positioner.scale){ var p = w._positioner; return {scale:p.scale, xOffset:p.xOffset, yOffset:p.yOffset, width:p.width, height:p.height}; }
+  }catch(e){}
+  // hanzi-writer Positioner 기본값: bounds x[0,1024] y[-124,900] (1024×1024)
+  var sc = (size - 2*padding) / 1024, extra = ((size - 2*padding) - sc*1024) / 2;
+  return {scale:sc, xOffset:padding + extra, yOffset:124*sc + padding + extra, width:size, height:size};
+}
+function snumRelax(anchors, radii, size, s){
+  var n = anchors.length, gap = 1.4 * s, margin = 5 * s;
+  var bx0 = margin, by0 = margin, bx1 = size - margin, by1 = size - margin;
+  var chipX0 = size - 90 * s, chipY1 = 38 * s; // 오른쪽 위 '0 / N획' 칩 자리
+  var px = [], py = [], i, j;
+  function clamp(k){
+    var r = radii[k];
+    px[k] = Math.min(Math.max(px[k], bx0 + r), bx1 - r);
+    py[k] = Math.min(Math.max(py[k], by0 + r), by1 - r);
+    if(px[k] + r > chipX0 && py[k] - r < chipY1){
+      var dLeft = (px[k] + r) - chipX0, dDown = chipY1 - (py[k] - r);
+      if(dDown <= dLeft) py[k] = chipY1 + r; else px[k] = chipX0 - r;
+      px[k] = Math.min(Math.max(px[k], bx0 + r), bx1 - r);
+      py[k] = Math.min(Math.max(py[k], by0 + r), by1 - r);
+    }
+  }
+  for(i=0;i<n;i++){ px[i] = anchors[i].x; py[i] = anchors[i].y; clamp(i); }
+  for(var it=0; it<700; it++){
+    var moved = 0;
+    for(i=0;i<n;i++) for(j=i+1;j<n;j++){
+      var dx = px[j] - px[i], dy = py[j] - py[i], d2 = dx*dx + dy*dy, md = radii[i] + radii[j] + gap;
+      if(d2 < md*md){
+        var d = Math.sqrt(d2);
+        if(d < 1e-6){ var ang = ((i*47 + j*83) % 360) * Math.PI / 180; dx = Math.cos(ang); dy = Math.sin(ang); d = 1; }
+        var push = (md - d) * 0.55, ux = dx/d, uy = dy/d;
+        px[i] -= ux*push; py[i] -= uy*push; px[j] += ux*push; py[j] += uy*push; moved++;
+      }
+    }
+    for(i=0;i<n;i++){ px[i] += (anchors[i].x - px[i]) * 0.03; py[i] += (anchors[i].y - py[i]) * 0.03; clamp(i); }
+    if(moved === 0 && it > 25) break;
+  }
+  for(var k2=0; k2<120; k2++){
+    var mv = 0;
+    for(i=0;i<n;i++) for(j=i+1;j<n;j++){
+      var ex = px[j] - px[i], ey = py[j] - py[i], e2 = ex*ex + ey*ey, em = radii[i] + radii[j] + gap*0.5;
+      if(e2 < em*em){
+        var ed = Math.sqrt(e2) || 1e-6, eu = ex/ed, ev = ey/ed, ep = (em - ed) * 0.5;
+        px[i] -= eu*ep; py[i] -= ev*ep; px[j] += eu*ep; py[j] += ev*ep; mv++;
+      }
+    }
+    for(i=0;i<n;i++) clamp(i);
+    if(mv === 0) break;
+  }
+  var pts = [];
+  for(i=0;i<n;i++) pts.push({x:px[i], y:py[i]});
+  return pts;
+}
+function snumGetLayout(char, size, w, padding){
+  padding = (padding == null) ? 10 : padding;
+  var key = char + '@' + Math.round(size);
+  if(SNUM_CACHE[key]) return SNUM_CACHE[key];
+  var data = HZ[char];
+  if(!data || !data.medians || !data.medians.length) return null;
+  var ms = data.medians, n = ms.length;
+  var pos = snumTransform(w, size, padding);
+  var s = snumScale(size);
+  var base = snumRadius(n, size), layoutR = base + 1.1*s;
+  var radii = [], anchors = [], starts = [];
+  var cx0 = size/2, cy0 = size/2;
+  for(var i=0;i<n;i++){
+    var m = ms[i];
+    var p0x = pos.xOffset + pos.scale*m[0][0], p0y = pos.height - pos.yOffset - pos.scale*m[0][1];
+    var p1 = m.length > 1 ? m[1] : m[0];
+    var p1x = pos.xOffset + pos.scale*p1[0], p1y = pos.height - pos.yOffset - pos.scale*p1[1];
+    var vx = p0x - p1x, vy = p0y - p1y, L = Math.sqrt(vx*vx + vy*vy);
+    if(L < 0.4){ vx = p0x - cx0; vy = p0y - cy0; L = Math.sqrt(vx*vx + vy*vy) || 1; }
+    vx /= L; vy /= L;
+    var off = layoutR + 1.8*s;
+    radii.push(layoutR);
+    anchors.push({x: p0x + vx*off, y: p0y + vy*off});
+    starts.push({x: p0x, y: p0y});
+  }
+  var pts = snumRelax(anchors, radii, size, s);
+  var L2 = {char:char, n:n, size:size, base:base, layoutR:layoutR, fs:snumFontSize(n, size), s:s, pts:pts, anchors:anchors, starts:starts};
+  SNUM_CACHE[key] = L2;
+  return L2;
+}
+function snumIds(which){ return which === 'sheet' ? {svg:'sheetNums', stage:'sheetStage'} : {svg:'traceNums', stage:'traceStage'}; }
+function snumClearFlash(stage){
+  if(stage && stage._snum && stage._snum.flashTimer){ clearTimeout(stage._snum.flashTimer); stage._snum.flashTimer = null; }
+}
+function snumBuildSvg(svg, L){
+  if(!svg) return;
+  while(svg.firstChild) svg.removeChild(svg.firstChild);
+  if(!L){ svg.removeAttribute('viewBox'); return; }
+  svg.setAttribute('viewBox', '0 0 ' + L.size + ' ' + L.size);
+  var s = L.s;
+  for(var i=0;i<L.n;i++){
+    var g = document.createElementNS(SNUM_NS, 'g');
+    g.setAttribute('class', 'snum hide');
+    g.setAttribute('data-i', i);
+    g.setAttribute('transform', 'translate(' + L.pts[i].x.toFixed(2) + ',' + L.pts[i].y.toFixed(2) + ')');
+    var halo = document.createElementNS(SNUM_NS, 'circle');
+    halo.setAttribute('class', 'sn-halo');
+    halo.setAttribute('r', (L.layoutR + 2.4*s).toFixed(2));
+    halo.setAttribute('fill', 'none');
+    halo.setAttribute('stroke', '#FFB020');
+    halo.setAttribute('stroke-width', (2*s).toFixed(2));
+    g.appendChild(halo);
+    var c = document.createElementNS(SNUM_NS, 'circle');
+    c.setAttribute('class', 'sn-c');
+    c.setAttribute('r', L.base.toFixed(2));
+    g.appendChild(c);
+    var t = document.createElementNS(SNUM_NS, 'text');
+    t.setAttribute('class', 'sn-t');
+    t.setAttribute('font-size', L.fs.toFixed(2));
+    t.setAttribute('text-anchor', 'middle');
+    t.setAttribute('dy', '0.36em');
+    t.textContent = String(i + 1);
+    g.appendChild(t);
+    svg.appendChild(g);
+  }
+}
+function snumSet(svg, L, k, mode, flashIdx){
+  if(!svg || !L) return;
+  var gs = svg.querySelectorAll('g.snum');
+  for(var i=0;i<gs.length;i++){
+    var g = gs[i], idx = parseInt(g.getAttribute('data-i'), 10);
+    var vis = false, cur = false;
+    if(flashIdx != null && idx === flashIdx){ vis = true; cur = true; }
+    else if(mode === 'all'){ if(idx >= k){ vis = true; cur = (idx === k); } }
+    else if(mode === 'single'){ if(idx === k){ vis = true; cur = true; } }
+    g.setAttribute('class', 'snum' + (vis ? ' show' : ' hide') + (cur ? ' cur' : ''));
+  }
+}
+function snumInit(which, char, size, w, rep, padding){
+  var ids = snumIds(which), stage = $(ids.stage), svg = $(ids.svg);
+  if(!stage || !svg) return;
+  snumClearFlash(stage);
+  var L = snumGetLayout(char, size, w, padding);
+  var mode = rep <= 2 ? 'all' : (rep <= 4 ? 'single' : 'none');
+  stage._snum = {layout:L, k:0, mode:mode, flashTimer:null};
+  snumBuildSvg(svg, L);
+  snumSet(svg, L, 0, mode, null);
+}
+function snumUpdate(which, k){
+  var ids = snumIds(which), stage = $(ids.stage), svg = $(ids.svg);
+  if(!stage || !svg || !stage._snum) return;
+  snumClearFlash(stage);
+  stage._snum.k = k;
+  snumSet(svg, stage._snum.layout, k, stage._snum.mode, null);
+}
+function snumFlash(which, idx){
+  var ids = snumIds(which), stage = $(ids.stage), svg = $(ids.svg);
+  if(!stage || !svg || !stage._snum || !stage._snum.layout) return;
+  var sn = stage._snum;
+  snumClearFlash(stage);
+  snumSet(svg, sn.layout, sn.k, sn.mode, idx);
+  sn.flashTimer = setTimeout(function(){
+    if(stage._snum !== sn) return;
+    sn.flashTimer = null;
+    snumSet(svg, sn.layout, sn.k, sn.mode, null);
+  }, 2400);
+}
 function updateRepHead(step){
   var st = ensureSt(step);
   var curRep = st.done ? TRACE_REPS : Math.min(TRACE_REPS, (st.rep || 0) + 1);
@@ -1839,6 +2033,7 @@ function htmlTrace(step){
     (h.note ? '<div class="trace-note" style="margin-top:0" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     '<div style="margin-top:6px">' + soundRowMini('main') + '</div>' +
     '<div class="trace-stage' + (st.done ? ' done' : '') + '" id="traceStage"><div class="tian"></div><div class="writer-box" id="traceWriter"></div>' +
+      '<svg class="stroke-nums" id="traceNums" aria-hidden="true"></svg>' +
       '<div class="stroke-count" id="traceCount">' + countTxt + '</div><div class="sparkles" id="traceSparkles"></div></div>' +
     '<div class="trace-msg' + (st.msgCls ? ' ' + st.msgCls : '') + '" id="traceMsg">' + esc(st.msg || traceGuideFor(curRep).msg) + '</div>' +
     '<div class="trace-btns">' +
@@ -2145,11 +2340,13 @@ function startTraceRep(step){
     updateRepHead(step); updateBar(); return;
   }
   sess.cur.writer = w;
+  snumInit('trace', char, size, w, rep, 10);
   w.quiz({
     onCorrectStroke: function(d){
       if(!sess || !sess.cur || sess.cur.writer !== w) return;
       var cnt = d.strokeNum + 1; st.strokes = cnt;
       var ce = $('traceCount'); if(ce) ce.textContent = cnt + ' / ' + n + '획';
+      snumUpdate('trace', cnt);
       setTraceMsg(cnt >= n ? '다 썼어요!' : (d.mistakesOnStroke === 0 ? '좋아요! 그 획이에요. 이어서 써 봐요.' : '맞았어요! 이어서 다음 획!'), 'ok');
       if(d.mistakesOnStroke === 0) sfxTick();
     },
@@ -2379,6 +2576,7 @@ function onTraceHint(){
   if(!sess || !sess.cur || !sess.cur.writer) return;
   var w = sess.cur.writer; var idx = currentStrokeIndex(w);
   try{ w.highlightStroke(idx); }catch(e){}
+  snumFlash('trace', idx);
   setTraceMsg('반짝! 노란색 획을 따라 그려 봐요.', '');
 }
 function onTraceSkip(){
@@ -3266,6 +3464,20 @@ window.__hanmunTest = {
     var b = $('gbar') ? $('gbar').querySelector('button') : null;
     return {char: step.char, n: st.n, rep: st.rep || 0, done: !!st.done, repTitle: $('repTitle') ? $('repTitle').textContent : null, dots: arr, count: $('traceCount') ? $('traceCount').textContent : null, msg: $('traceMsg') ? $('traceMsg').textContent : null, hasSkip: !!document.querySelector('[data-act="trace:skip"]'), guide: $('guideLine') ? $('guideLine').textContent : null, writerRep: st.writerRep || 0, bar: b ? {text:b.textContent, disabled:b.disabled, cls:b.className} : null};
   },
+  getBadgeInfo: function(which){
+    var ids = snumIds(which || 'trace'), stage = $(ids.stage), svg = $(ids.svg);
+    if(!stage || !svg) return null;
+    var sn = stage._snum || null, L = sn ? sn.layout : null;
+    var gs = svg.querySelectorAll('g.snum'), vis = [], cur = [], boxes = [];
+    for(var i=0;i<gs.length;i++){
+      var cls = gs[i].getAttribute('class') || '';
+      var idx = parseInt(gs[i].getAttribute('data-i'), 10);
+      if(cls.indexOf('show') >= 0) vis.push(idx + 1);
+      if(cls.indexOf('cur') >= 0) cur.push(idx + 1);
+    }
+    if(L){ for(var j=0;j<L.n;j++) boxes.push({i:j+1, x:Math.round(L.pts[j].x*10)/10, y:Math.round(L.pts[j].y*10)/10, sx:Math.round(L.starts[j].x*10)/10, sy:Math.round(L.starts[j].y*10)/10}); }
+    return {char: L ? L.char : null, n: L ? L.n : 0, k: sn ? sn.k : null, mode: sn ? sn.mode : null, visible: vis, current: cur, hasLayout: !!L, svgPointerEvents: window.getComputedStyle(svg).pointerEvents, r: L ? L.base : null, layoutR: L ? L.layoutR : null, fs: L ? L.fs : null, boxes: boxes};
+  },
   meetReplay: onMeetReplay,
   dictCount: function(){ return DICT_LIST.length; },
   dictByStation: function(){ return DICT_BY_STATION; },
@@ -3290,6 +3502,7 @@ window.__hanmunTest = {
   traceSkip: function(){ onTraceSkip(); },
   sheetSkip: function(){ sheetSkip(); },
   sheetHint: function(){ sheetHint(); },
+  getSheetBadgeInfo: function(){ return this.getBadgeInfo('sheet'); },
   sheetNav: function(dir){ sheetNav(dir); },
   sheetReplay: function(){ if(sheetS){ if(sheetS.mode === 'anim') startSheetAnim(); else startSheetTrace(); } },
   sheetSpeed: function(sp){ if(sheetS && sheetS.speed !== sp){ sheetS.speed = sp; sheetS.msg = ''; sheetS.msgCls = ''; renderSheet(); } },

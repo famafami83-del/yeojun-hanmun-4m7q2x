@@ -235,6 +235,19 @@ body.in-session .gbar{display:flex}
 .writer-box svg{display:block; width:100%; height:100%}
 .stroke-count{position:absolute; top:10px; right:10px; background:#1F3A68; color:#fff; border-radius:999px; padding:5px 11px; font-size:13px; font-weight:800; z-index:2; pointer-events:none}
 .trace-stage.done .stroke-count{background:#19A974}
+/* v3.2: 따라쓰기 칸 획순 번호 배지 — 레이어 전체 pointer-events:none (손가락 입력 100% 그대로) */
+.stroke-nums{position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:2; overflow:visible}
+.stroke-nums *{pointer-events:none}
+.stroke-nums text{font-family:'Pretendard',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',sans-serif; font-weight:800; user-select:none; -webkit-user-select:none}
+.snum{opacity:0; transition:opacity .16s ease}
+.snum.show{opacity:1}
+.snum .sn-c{fill:#FFFFFF; stroke:#2E5FD0; stroke-width:1.8; stroke-opacity:.72}
+.snum .sn-t{fill:#1F3A68}
+.snum .sn-halo{opacity:0}
+.snum.cur .sn-c{fill:#FF8A00; stroke:#FFFFFF; stroke-width:2.2}
+.snum.cur .sn-t{fill:#FFFFFF}
+.snum.cur .sn-halo{opacity:.55; animation:snumHalo 1.15s ease-in-out infinite}
+@keyframes snumHalo{0%,100%{opacity:.15}50%{opacity:.7}}
 .sparkles{position:absolute; inset:0; pointer-events:none; z-index:3}
 .sparkles span{position:absolute; font-size:24px; animation:sparkFly .95s ease-out forwards; opacity:0}
 @keyframes sparkFly{0%{opacity:0; transform:scale(.3) rotate(0)}30%{opacity:1; transform:scale(1.25)}100%{opacity:0; transform:scale(.8) translateY(-30px) rotate(28deg)}}

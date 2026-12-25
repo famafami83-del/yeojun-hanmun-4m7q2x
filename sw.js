@@ -1,7 +1,7 @@
-// 여준이 한문 1호선 v3.1 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
-// v3.1: 문서(index.html)는 network-first(새 버전을 빨리 받기), 앱 파일·데이터·아이콘은 cache-first
-// build: 2026-12-25 v3.1 한 글자 패키지 (만남 카드 필순 자동재생 게이트 + 따라쓰기 5회 필수)
-const CACHE = 'yeojun-hanmun-v3.1';
+// 여준이 한문 1호선 v3.2 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
+// v3.2: 문서(index.html)는 network-first(새 버전을 빨리 받기), 앱 파일·데이터·아이콘은 cache-first
+// build: 2026-12-25 v3.2 따라쓰기 칸 획순 번호 배지 (medians 시작점 → SVG 오버레이, 회차별 표시·충돌 방지)
+const CACHE = 'yeojun-hanmun-v3.2';
 const SHELL = [
   './', './index.html', './app.css', './app.js',
   './hanzi-writer.min.js', './hanzi_data.js', './hanmun_data.js',
