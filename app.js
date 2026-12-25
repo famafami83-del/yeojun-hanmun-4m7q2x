@@ -39,7 +39,9 @@ function stationOfDay(n){ return DATA.stations[Math.floor((n-1)/10)]; }
 function unitTitle(u){ return DATA.units[u] ? DATA.units[u].title : ''; }
 function findHanja(l, ch){
   if(l && l.hanja){ for(var i=0;i<l.hanja.length;i++){ if(l.hanja[i].char === ch) return l.hanja[i]; } }
-  return CHAR_INDEX[ch] || {char:ch, hun:'', eum:'', strokes:0, principle:null, psrc:'', note:'', words:[]};
+  if(CHAR_INDEX[ch]) return CHAR_INDEX[ch];
+  if(WORD_EXTRA[ch]){ var w = WORD_EXTRA[ch]; return {char:ch, hun:w.hun, eum:w.eum, strokes:strokeCount(ch), principle:null, psrc:'', note:w.note, words:[]}; }
+  return {char:ch, hun:'', eum:'', strokes:0, principle:null, psrc:'', note:'', words:[]};
 }
 function findVocab(l, w){
   if(l && l.vocab){ for(var i=0;i<l.vocab.length;i++){ if(l.vocab[i].word === w) return l.vocab[i]; } }
@@ -115,6 +117,60 @@ var DICT_LIST = [];
     });
   });
 })();
+
+/* ---------- v3: 단어·성어에만 쓰이는 한자 (교과서 219자 밖, 어휘 전용 17자) ---------- */
+// 단어를 조립하기 전에 이 글자들도 만남 카드(meet)로 먼저 보여 주고 설명한다.
+var WORD_EXTRA = {
+  '煙': {hun:'연기', eum:'연', note:'단어 煙氣(연기)에 쓰이는 글자'},
+  '氣': {hun:'기운', eum:'기', note:'단어 煙氣(연기)에 쓰이는 글자'},
+  '延': {hun:'늘일', eum:'연', note:'단어 延期(연기)에 쓰이는 글자'},
+  '期': {hun:'기약할', eum:'기', note:'단어 延期(연기)에 쓰이는 글자'},
+  '演': {hun:'펼', eum:'연', note:'단어 演技(연기)에 쓰이는 글자'},
+  '技': {hun:'재주', eum:'기', note:'단어 演技(연기)에 쓰이는 글자'},
+  '聽': {hun:'들을', eum:'청', note:'단어 聽者(청자)에 쓰이는 글자'},
+  '主': {hun:'주인', eum:'주', note:'단어 民主(민주)·主權(주권)에 쓰이는 글자'},
+  '權': {hun:'권세', eum:'권', note:'단어 主權(주권)에 쓰이는 글자'},
+  '流': {hun:'흐를', eum:'류', note:'단어 電流(전류)에 쓰이는 글자'},
+  '色': {hun:'빛', eum:'색', note:'단어 色感(색감)·原色(원색)에 쓰이는 글자'},
+  '感': {hun:'느낄', eum:'감', note:'단어 色感(색감)에 쓰이는 글자'},
+  '原': {hun:'근원', eum:'원', note:'단어 原色(원색)에 쓰이는 글자'},
+  '管': {hun:'대롱', eum:'관', note:'성어 管鮑之交(관포지교)에 쓰이는 글자'},
+  '鮑': {hun:'절인 물고기', eum:'포', note:'성어 管鮑之交(관포지교)에 쓰이는 글자'},
+  '交': {hun:'사귈', eum:'교', note:'성어 管鮑之交(관포지교)에 쓰이는 글자'},
+  '敎': {hun:'가르칠', eum:'교', note:'단어 敎科書(교과서)에 쓰이는 글자 (교과서 표기)'}
+};
+function isExtraChar(c){ return !CHAR_INDEX[c] && !!WORD_EXTRA[c]; }
+function charBase(c){ return CHAR_INDEX[c] || WORD_EXTRA[c] || null; }
+
+/* ---------- v3: 훈·음 / 단어·성어 인덱스 (보기 안전 검사용) ---------- */
+var HUN_CHARS = {};
+var EUM_CHARS = {};
+(function buildHunEum(){
+  function add(c, h, e){
+    if(!h || !e) return;
+    if(!HUN_CHARS[h]) HUN_CHARS[h] = [];
+    if(!EUM_CHARS[e]) EUM_CHARS[e] = [];
+    HUN_CHARS[h].push(c); EUM_CHARS[e].push(c);
+  }
+  // 보기(훈·음) 안전 기준은 교과서 219자(CHAR_INDEX)만 — 어휘 전용 글자(17자)의 훈·음은 보기 근거로 쓰지 않는다
+  Object.keys(CHAR_INDEX).forEach(function(c){ add(c, CHAR_INDEX[c].hun, CHAR_INDEX[c].eum); });
+})();
+var VOCAB_LIST = [];
+(function buildVocabIndex(){
+  var seen = {};
+  Object.keys(DATA.lessons).forEach(function(lid){
+    var l = DATA.lessons[lid];
+    (l.vocab || []).forEach(function(v){
+      if(seen[v.word]) return; seen[v.word] = 1;
+      VOCAB_LIST.push({l:lid, w:v.word, t:(v.t === 'idiom' ? 'idiom' : 'word'), reading:v.reading || '', meaning:v.meaning || '', inner:v.inner || ''});
+    });
+  });
+})();
+function vocabBy(field, value, onlyIdiom){
+  var out = [];
+  VOCAB_LIST.forEach(function(v){ if(onlyIdiom && v.t !== 'idiom') return; if(v[field] === value) out.push(v); });
+  return out;
+}
 
 /* ---------- glyph similarity (비슷한 글자 보기) ---------- */
 var SIG_CACHE = {};
@@ -449,7 +505,7 @@ function renderHome(){
     var dd = dayData(d); var s = stationOfDay(d);
     kicker = s.no + ' ' + s.name + ' · Day ' + d;
     title = dd.title;
-    sub = '게임 세션 · 필순 따라쓰기 · 10~15분 컷';
+    sub = '① 눈도장 → ② 눈 반복 → ③ 쓰기 · 10~15분 컷';
     btnAct = 'home:start'; btnData = ' data-day="' + d + '"';
     btnText = 'Day ' + d + ' 시작하기 ▶';
   } else {
@@ -802,7 +858,7 @@ function ensureSt(step){
   return step.st;
 }
 
-/* ---------- queue builders ---------- */
+/* ---------- queue builders (v3: Strict Teach → Recognize → Write) ---------- */
 function unitPool(unit){
   var pool = []; var seen = {};
   Object.keys(DATA.lessons).forEach(function(lid){
@@ -814,82 +870,410 @@ function unitPool(unit){
   });
   return pool;
 }
+function cloneMap(m){ var o = {}; for(var k in m){ if(m.hasOwnProperty(k)) o[k] = m[k]; } return o; }
+
+/* ---------- v3: 3단계 배지 정보 & 개념 미리보기(교과서 개념 문장 요약) ---------- */
+var PHASE_INFO = {
+  1: {num:'1단계', title:'눈도장 찍기', sub:'👀 먼저 배워요', cls:'p1'},
+  2: {num:'2단계', title:'눈으로 반복 익히기', sub:'🎮 반복해서 눈에 익혀요', cls:'p2'},
+  3: {num:'3단계', title:'마지막에 손으로 쓰기', sub:'✍️ 이제 써 볼까요?', cls:'p3'}
+};
+var PRINCIPLE_TERMS = ['상형', '지사', '회의', '형성'];
+var STRUCT_TERMS = ['병렬', '수식', '주술', '술목', '술보'];
+var PRIMER_DATA = {
+  principles: {
+    title: '한자가 만들어진 원리 4가지',
+    rows: [
+      ['상형', '구체적인 사물의 모양을 본떠서 만든 글자. (예: 日 · 月 · 山 · 川 · 耳 · 目 · 手 · 足)'],
+      ['지사', '눈으로 볼 수 없는 추상적인 생각(개념)을 점이나 선으로 나타낸 글자. (예: 一 · 二 · 三 · 上 · 下 · 本 · 末)'],
+      ['회의', '이미 만들어진 글자의 뜻과 뜻을 합쳐서 새로운 뜻을 나타낸 글자. (예: 休 · 林 · 好 · 明)'],
+      ['형성', '이미 만들어진 글자의 뜻과 음을 합쳐서 새로운 뜻을 나타낸 글자. (예: 江 · 河 · 海 · 洋)']
+    ]
+  },
+  structs: {
+    title: '단어의 짜임 5가지',
+    rows: [
+      ['병렬', '성분이 같은 말들이 나란히 놓여 이루어진 단어. (예: 子女 · 生活)'],
+      ['수식', '꾸며 주는 말과 꾸밈을 받는 말로 이루어진 단어. (예: 進路)'],
+      ['주술', '주어와 서술어가 결합한 단어. (예: 日出)'],
+      ['술목', '서술어와 목적어가 결합한 단어. (예: 修身)'],
+      ['술보', '서술어와 보어가 결합한 단어. (예: 登校)']
+    ]
+  }
+};
+function coversTermsInText(text, cov){
+  if(!text) return;
+  if(/상형자/.test(text)) cov['상형'] = 1;
+  if(/지사자/.test(text)) cov['지사'] = 1;
+  if(/회의자/.test(text)) cov['회의'] = 1;
+  if(/형성자|형성 원리/.test(text)) cov['형성'] = 1;
+  STRUCT_TERMS.forEach(function(t){ if(text.indexOf(t + ' 관계') >= 0) cov[t] = 1; });
+}
+
+/* ---------- v3: 교육과정 기준 — 어떤 Day를 시작할 때 이미 가르친 한자·단어·개념 ---------- */
+// Day 1 시작 시 seenHanja = ∅. Day N 시작 시 = Day 1~N-1 에서 가르친 것만.
+function dayTeachPlan(d){
+  var plan = {meets:[], coreHanja:[], words:[], idioms:[], texts:[]};
+  var wordSeen = {}, idiomSeen = {};
+  d.items.forEach(function(it){
+    if(it.k === 'hanja'){ plan.meets.push(it.c); plan.coreHanja.push(it.c); }
+    else if(it.k === 'word'){
+      if(wordSeen[it.w]) return; wordSeen[it.w] = 1;
+      it.w.split('').forEach(function(c){ if(plan.meets.indexOf(c) < 0) plan.meets.push(c); });
+      plan.words.push(it.w);
+    }
+    else if(it.k === 'idiom'){
+      if(idiomSeen[it.w]) return; idiomSeen[it.w] = 1;
+      it.w.split('').forEach(function(c){ if(plan.meets.indexOf(c) < 0) plan.meets.push(c); });
+      plan.idioms.push(it.w); plan.words.push(it.w);
+    }
+    else if(it.k === 'concept'){
+      var c = DATA.lessons[it.l].concepts[it.i];
+      plan.texts.push(c.title + ' ' + c.explain + ' ' + (c.example || ''));
+    }
+    else if(it.k === 'review'){
+      var u = DATA.units[it.u];
+      plan.texts.push(u.review.summary[it.i] || '');
+    }
+  });
+  return plan;
+}
+var SEEN_THROUGH = null;
+var CORE_THROUGH = null;
+function ensureSeen(){
+  if(SEEN_THROUGH) return;
+  SEEN_THROUGH = [{hanja:{}, words:{}, idioms:{}, texts:''}];
+  CORE_THROUGH = [{}];
+  var core = {};
+  for(var d = 1; d <= DATA.days.length; d++){
+    var prev = SEEN_THROUGH[d-1];
+    var cur = {hanja: cloneMap(prev.hanja), words: cloneMap(prev.words), idioms: cloneMap(prev.idioms), texts: prev.texts};
+    var plan = dayTeachPlan(DATA.days[d-1]);
+    plan.meets.forEach(function(c){ cur.hanja[c] = 1; });
+    plan.words.forEach(function(w){ cur.words[w] = 1; });
+    plan.idioms.forEach(function(w){ cur.idioms[w] = 1; });
+    cur.texts = prev.texts + ' ' + plan.texts.join(' ');
+    SEEN_THROUGH.push(cur);
+    core = cloneMap(core);
+    plan.coreHanja.forEach(function(c){ core[c] = 1; });
+    CORE_THROUGH.push(core);
+  }
+}
+function seenBefore(day){
+  ensureSeen();
+  var s = SEEN_THROUGH[Math.max(0, day-1)];
+  return {hanja: cloneMap(s.hanja), words: cloneMap(s.words), idioms: cloneMap(s.idioms), texts: s.texts};
+}
+function coreSeenBefore(day){ ensureSeen(); return CORE_THROUGH[Math.max(0, day-1)]; }
+
+/* ---------- v3: 보기 안전 검사 & 교과서 퀴즈 보기 정리 ---------- */
+// '아직 안 배운 한자·단어·개념'이 보기에 섞이면, 이미 배운 것 중에서 보기를 다시 골라 바꾼다.
+function vocabAnySeen(list, seen){
+  for(var i=0;i<list.length;i++){ if(seen.words[list[i].w]) return true; }
+  return false;
+}
+function optionSafe(qt, opt, seen){
+  if(opt == null) return true;
+  if(qt === 'hanja_hun'){
+    var cs = HUN_CHARS[opt]; if(!cs) return true;
+    for(var i=0;i<cs.length;i++) if(seen.hanja[cs[i]]) return true;
+    return false;
+  }
+  if(qt === 'hanja_eum'){
+    var es = EUM_CHARS[opt]; if(!es) return true;
+    for(var j=0;j<es.length;j++) if(seen.hanja[es[j]]) return true;
+    return false;
+  }
+  if(qt === 'hanja_pr' || qt === 'vocab_struct') return !!seen.covered[opt];
+  if(qt === 'vocab_read') return vocabAnySeen(vocabBy('reading', opt, false), seen);
+  if(qt === 'vocab_mean') return vocabAnySeen(vocabBy('meaning', opt, false), seen);
+  if(qt === 'idiom_read') return vocabAnySeen(vocabBy('reading', opt, true), seen);
+  if(qt === 'idiom_mean') return vocabAnySeen(vocabBy('meaning', opt, true), seen);
+  if(qt === 'idiom_inner') return vocabAnySeen(vocabBy('inner', opt, true), seen);
+  if(qt === 'idiom_origin') return !!seen.words[opt];
+  return true;
+}
+function replacementCandidates(qt, target, seen){
+  var out = [];
+  if(qt === 'hanja_hun'){
+    Object.keys(seen.hanja).forEach(function(c){ if(c === target || !CHAR_INDEX[c]) return; var b = charBase(c); if(b && b.hun) out.push(b.hun); });
+  } else if(qt === 'hanja_eum'){
+    Object.keys(seen.hanja).forEach(function(c){ if(c === target || !CHAR_INDEX[c]) return; var b = charBase(c); if(b && b.eum) out.push(b.eum); });
+  } else if(qt === 'vocab_read'){
+    VOCAB_LIST.forEach(function(v){ if(seen.words[v.w] && v.reading) out.push(v.reading); });
+  } else if(qt === 'vocab_mean'){
+    VOCAB_LIST.forEach(function(v){ if(seen.words[v.w] && v.meaning) out.push(v.meaning); });
+  } else if(qt === 'idiom_read'){
+    VOCAB_LIST.forEach(function(v){ if(v.t === 'idiom' && seen.words[v.w] && v.reading) out.push(v.reading); });
+  } else if(qt === 'idiom_mean'){
+    VOCAB_LIST.forEach(function(v){ if(v.t === 'idiom' && seen.words[v.w] && v.meaning) out.push(v.meaning); });
+  } else if(qt === 'idiom_inner'){
+    VOCAB_LIST.forEach(function(v){ if(v.t === 'idiom' && seen.words[v.w] && v.inner) out.push(v.inner); });
+  } else if(qt === 'idiom_origin'){
+    VOCAB_LIST.forEach(function(v){ if(v.t === 'idiom' && seen.words[v.w]) out.push(v.w); });
+  }
+  var u = {}, res = [];
+  out.forEach(function(x){ if(!u[x]){ u[x] = 1; res.push(x); } });
+  shuffle(res);
+  return res;
+}
+function sanitizeTextbookQuiz(q, seen){
+  var orig = q.options || [];
+  var ans = q.answer;
+  var safeFlags = orig.map(function(o, i){ return i === ans ? true : optionSafe(q.t, o, seen); });
+  var used = {};
+  orig.forEach(function(o, i){ if(safeFlags[i]) used[o] = 1; });
+  var newOpts = orig.slice();
+  var replaced = 0, dropped = 0;
+  var target = q.char || q.word || q.idiom || '';
+  var cands = null;
+  for(var i=0;i<newOpts.length;i++){
+    if(i === ans || safeFlags[i]) continue;
+    if(!cands) cands = replacementCandidates(q.t, target, seen);
+    var pick = null;
+    while(cands.length){ var x = cands.shift(); if(!used[x]){ pick = x; break; } }
+    if(pick != null){ newOpts[i] = pick; used[pick] = 1; replaced++; }
+    else { newOpts[i] = null; dropped++; }
+  }
+  var outOpts = [], outAns = 0;
+  for(var j=0;j<newOpts.length;j++){
+    if(newOpts[j] == null) continue;
+    if(j === ans) outAns = outOpts.length;
+    outOpts.push(newOpts[j]);
+  }
+  var nq = {t:q.t, char:q.char, word:q.word, idiom:q.idiom, prompt:q.prompt, passage:q.passage, explain:q.explain, options:outOpts, answer:outAns};
+  nq._v3 = {replaced:replaced, dropped:dropped, origCount:orig.length};
+  return nq;
+}
+
+/* ---------- v3: 배운 글자 안에서만 보기 고르기 ---------- */
+function pickSeenDistractors(ch, k, seenChars){
+  var base = charBase(ch); if(!base) return [];
+  var out = [], used = {};
+  used[base.hun + ' ' + base.eum] = 1;
+  var hb = CHAR_INDEX[ch];
+  var cands = [];
+  Object.keys(seenChars || {}).forEach(function(c){
+    if(c === ch) return;
+    var h = charBase(c); if(!h) return;
+    if(h.hun === base.hun && h.eum === base.eum) return;
+    var sc = 0;
+    if(hb && CHAR_INDEX[c]){
+      var hh = CHAR_INDEX[c];
+      sc = glyphSim(ch, c) * 10;
+      if(hh.unit === hb.unit) sc += 0.35;
+      if(Math.abs(hh.strokes - hb.strokes) <= 1) sc += 0.25;
+    }
+    sc += Math.random() * 0.08;
+    cands.push({c:c, sc:sc});
+  });
+  cands.sort(function(a,b){ return b.sc - a.sc; });
+  for(var i=0;i<cands.length && out.length<k;i++){
+    var h2 = charBase(cands[i].c); var label = h2.hun + ' ' + h2.eum;
+    if(used[label]) continue;
+    used[label] = 1; out.push(cands[i].c);
+  }
+  return out;
+}
+function mkHanjaQuizStep(l, c, dir, phase, seen, extra){
+  var e = {l:l, char:c, dir:dir, phase:phase, dis: pickSeenDistractors(c, 2, seen.hanja)};
+  if(extra){ for(var k in extra){ if(extra.hasOwnProperty(k)) e[k] = extra[k]; } }
+  return mkStep('hanjaQuiz', e);
+}
+
+/* ---------- v3: 오늘의 한자를 2~3글자씩 묶기 ---------- */
+function splitChunks(list, firstChunkSize){
+  var arr = list.slice(); if(!arr.length) return [];
+  var out = [];
+  if(firstChunkSize && arr.length > firstChunkSize) out.push(arr.splice(0, firstChunkSize));
+  var n = arr.length;
+  if(n){
+    var k = Math.ceil(n / 3);
+    var base = Math.floor(n / k), rem = n % k;
+    for(var i=0;i<k;i++){
+      var sz = base + (i < rem ? 1 : 0);
+      out.push(arr.splice(0, sz));
+    }
+  }
+  return out;
+}
+function traceEligible(c){ return !!HZ[c] && strokeCount(c) >= 4 && strokeCount(c) <= 13; }
+
+/* ---------- v3: Day 세션 = ① 눈도장 찍기 → ② 눈으로 반복 → ③ 손으로 쓰기 ---------- */
 function buildDayQueue(day){
   var d = DATA.days[day-1];
-  var steps = []; var buf = []; var dayHanja = [];
-  var traceBudget = 2, traceCount = 0, traceUsed = {};
-  function flushBuf(){
-    if(!buf.length) return;
-    buf.forEach(function(it){ steps.push(mkStep('meet', {l:it.l, char:it.c})); });
-    var primary = [], secondary = [];
-    buf.forEach(function(it, i){
-      var f = (i % 2 === 0) ? 'a' : 'b';
-      primary.push(mkStep('hanjaQuiz', {l:it.l, char:it.c, dir:f}));
-      secondary.push(mkStep('hanjaQuiz', {l:it.l, char:it.c, dir:(f === 'a' ? 'b' : 'a')}));
-    });
-    steps = steps.concat(primary, secondary);
-    if(traceCount < traceBudget){
-      for(var j=0;j<buf.length && traceCount < traceBudget;j++){
-        var c = buf[j].c; if(traceUsed[c]) continue;
-        var n = strokeCount(c);
-        if(n >= 4 && n <= 13){ traceUsed[c] = 1; traceCount++; steps.push(mkStep('trace', {l:buf[j].l, char:c})); break; }
-      }
-    }
-    buf = [];
-  }
+  var before = seenBefore(day);
+  var seen = {hanja: cloneMap(before.hanja), words: cloneMap(before.words), idioms: cloneMap(before.idioms), covered:{}};
+  var covText = before.texts || '';
   d.items.forEach(function(it){
-    if(it.k === 'hanja'){ buf.push(it); dayHanja.push(it); return; }
-    flushBuf();
-    if(it.k === 'concept') steps.push(mkStep('concept', {l:it.l, i:it.i}));
-    else if(it.k === 'word') steps.push(mkStep('block', {l:it.l, w:it.w, kind:'word'}));
-    else if(it.k === 'idiom'){
-      if(it.part === 'mean'){ steps.push(mkStep('idiomMean', {l:it.l, w:it.w})); steps.push(mkStep('block', {l:it.l, w:it.w, kind:'idiom'})); }
-      else steps.push(mkStep('idiomStory', {l:it.l, w:it.w}));
-    }
-    else if(it.k === 'review') steps.push(mkStep('review', {u:it.u, i:it.i}));
-    else if(it.k === 'check') steps.push(mkStep('check', {u:it.u, i:it.i}));
-    else if(it.k === 'lcheck') steps.push(mkStep('lcheck', {l:it.l, i:it.i}));
-    else if(it.k === 'play') steps.push(mkStep('play', {u:it.u}));
+    if(it.k === 'concept'){ var c = DATA.lessons[it.l].concepts[it.i]; covText += ' ' + c.title + ' ' + c.explain + ' ' + (c.example || ''); }
+    else if(it.k === 'review'){ var u = DATA.units[it.u]; covText += ' ' + (u.review.summary[it.i] || ''); }
   });
-  flushBuf();
+  coversTermsInText(covText, seen.covered);
 
-  var isReviewDay = !d.items.some(function(it){ return it.k === 'hanja'; });
-  var hasExistingMatch = !!d.match;
+  var steps = [];
+  var allHanja = d.items.filter(function(it){ return it.k === 'hanja'; });
 
-  if(isReviewDay){
-    // 단원 복습 Day: (단어 카드가 적은 날만) 단어 블록 2개 + 대표 한자 따라쓰기 1개 + 기존 짝맞추기 + 확인 퀴즈
-    var existingBlocks = d.items.filter(function(it){ return it.k === 'word' || (it.k === 'idiom' && it.part === 'mean'); }).length;
-    if(existingBlocks < 3){
-      var pool = unitPool(d.unit).filter(function(x){ return x.len >= 2 && x.len <= 4; });
-      if(d.unit === 'IV'){ var idioms = pool.filter(function(x){ return x.t === 'idiom'; }); if(idioms.length >= 2) pool = idioms; }
-      shuffle(pool);
-      pool.slice(0, 2).forEach(function(x){ steps.push(mkStep('block', {l:x.l, w:x.w, kind:(x.t === 'idiom' ? 'idiom' : 'word')})); });
+  /* ===== 1단계 prelude: 개념·단원 정리·놀자 (읽기 카드) ===== */
+  d.items.forEach(function(it){
+    if(it.k === 'concept') steps.push(mkStep('concept', {l:it.l, i:it.i, phase:1}));
+    else if(it.k === 'review') steps.push(mkStep('review', {u:it.u, i:it.i, phase:1}));
+    else if(it.k === 'play') steps.push(mkStep('play', {u:it.u, phase:1}));
+  });
+  // 교과서에서 '원리'·'짜임'을 묻는데 그 개념을 아직 안 배웠으면 개념 미리보기 카드를 먼저 가르친다
+  var qtypes = {};
+  (d.quiz || []).forEach(function(q){ qtypes[q.t] = 1; });
+  if(qtypes.hanja_pr && !PRINCIPLE_TERMS.every(function(t){ return seen.covered[t]; })){
+    steps.push(mkStep('primer', {phase:1, kind:'principles', terms:PRINCIPLE_TERMS.slice()}));
+    PRINCIPLE_TERMS.forEach(function(t){ seen.covered[t] = 1; });
+  }
+  if(qtypes.vocab_struct && !STRUCT_TERMS.every(function(t){ return seen.covered[t]; })){
+    steps.push(mkStep('primer', {phase:1, kind:'structs', terms:STRUCT_TERMS.slice()}));
+    STRUCT_TERMS.forEach(function(t){ seen.covered[t] = 1; });
+  }
+
+  /* ===== 청크 미니 루프: [① 만나기 → ② 눈으로 반복 맞추기] ===== */
+  function emitChunk(chunk){
+    if(!chunk.length) return;
+    // ① 1글자씩 크게 만남 (여기서 비로소 seenHanja.add)
+    chunk.forEach(function(it){
+      steps.push(mkStep('meet', {l:it.l, char:it.c, phase:1}));
+      seen.hanja[it.c] = 1;
+    });
+    // ② 한자 보고 → 훈·음 고르기
+    chunk.forEach(function(it){ steps.push(mkHanjaQuizStep(it.l, it.c, 'a', 2, seen)); });
+    // ② 훈·음 듣고 → 한자 고르기
+    chunk.forEach(function(it){ steps.push(mkHanjaQuizStep(it.l, it.c, 'b', 2, seen)); });
+    // ② 방금 배운 2~3쌍만 짝맞추기
+    if(chunk.length >= 2){
+      var pairs = chunk.map(function(it){ var h = findHanja(DATA.lessons[it.l], it.c); return [it.c, h.hun]; });
+      steps.push(mkStep('match', {kind:'hanja_hun', title:'한자 ↔ 뜻 짝 맞추기', pairs:pairs, phase:2, chunkMatch:true}));
     }
-    var stChars = DICT_BY_STATION[d.station] || [];
-    var traceCands = existingBlocks >= 3 ? [] : stChars.filter(function(c){ var n = strokeCount(c); return n >= 4 && n <= 12; });
-    if(traceCands.length){ var tc = traceCands[Math.floor(Math.random()*traceCands.length)]; steps.push(mkStep('trace', {l:CHAR_INDEX[tc].lesson, char:tc})); }
+  }
+  function meetWordChars(l, w){
+    w.split('').forEach(function(c){
+      if(seen.hanja[c]) return;
+      // 단어·성어에 쓰인 글자 중 아직 안 배운 글자(예: 線, 煙)도 만남 카드로 먼저 가르친 뒤에 조립한다
+      steps.push(mkStep('meet', {l:l, char:c, phase:1, preMeet:true}));
+      seen.hanja[c] = 1;
+    });
+  }
+  function emitWord(l, w){
+    meetWordChars(l, w);
+    steps.push(mkStep('wordIntro', {l:l, w:w, kind:'word', phase:1}));
+    seen.words[w] = 1;
+    steps.push(mkStep('block', {l:l, w:w, kind:'word', phase:2}));
+  }
+  function emitIdiom(l, w, hasStory, hasMean){
+    meetWordChars(l, w);
+    if(hasStory) steps.push(mkStep('idiomStory', {l:l, w:w, phase:1}));
+    if(hasMean) steps.push(mkStep('idiomMean', {l:l, w:w, phase:1}));
+    seen.words[w] = 1; seen.idioms[w] = 1;
+    steps.push(mkStep('block', {l:l, w:w, kind:'idiom', phase:2}));
   }
 
-  if(hasExistingMatch){
-    var m = d.match;
-    steps.push(mkStep('match', {kind:m.kind, title:m.title, pairs:m.pairs}));
-  } else if(dayHanja.length >= 3){
-    var picks = shuffle(dayHanja.slice()).slice(0, 3);
-    var pairs = picks.map(function(it){ var h = findHanja(DATA.lessons[it.l], it.c); return [it.c, h.hun]; });
-    steps.push(mkStep('match', {kind:'hanja_hun', title:'한자 ↔ 뜻 짝 맞추기', pairs:pairs}));
+  // 오늘의 한자 = 2~3글자씩 묶어 미니 루프 (Day 1 시작은 seenHanja=∅ 이므로 첫 묶음은 2글자: 漢·字)
+  var firstChunk = Object.keys(before.hanja).length === 0 ? 2 : 0;
+  var chunks = splitChunks(allHanja, firstChunk);
+  chunks.forEach(emitChunk);
+
+  // 단어·성어: 글자 만남 → 미리보기(뜻·글자 풀이) → 조립
+  var idiomParts = {};
+  d.items.forEach(function(it){ if(it.k === 'idiom'){ idiomParts[it.w] = idiomParts[it.w] || {}; idiomParts[it.w][it.part] = 1; } });
+  var handledW = {}, handledI = {};
+  d.items.forEach(function(it){
+    if(it.k === 'word'){
+      if(handledW[it.w]) return; handledW[it.w] = 1;
+      emitWord(it.l, it.w);
+    } else if(it.k === 'idiom'){
+      if(handledI[it.w]) return; handledI[it.w] = 1;
+      var p = idiomParts[it.w] || {};
+      emitIdiom(it.l, it.w, !!p.story, !!p.mean);
+    }
+  });
+
+  // 단원 복습 Day(10·27·40): 단어 카드가 적은 날만 이미 배운 단어·성어 2개 더
+  var isReviewDay = allHanja.length === 0;
+  var existingBlocks = d.items.filter(function(it){ return it.k === 'word' || (it.k === 'idiom' && it.part === 'mean'); }).length;
+  if(isReviewDay && existingBlocks < 3){
+    var pool = unitPool(d.unit).filter(function(x){ return x.len >= 2 && x.len <= 4 && seen.words[x.w]; });
+    if(d.unit === 'IV'){ var idioms = pool.filter(function(x){ return x.t === 'idiom'; }); if(idioms.length >= 2) pool = idioms; }
+    shuffle(pool);
+    pool.slice(0, 2).forEach(function(x){
+      var kd = x.t === 'idiom' ? 'idiom' : 'word';
+      steps.push(mkStep('wordIntro', {l:x.l, w:x.w, kind:kd, phase:1, reviewExtra:true}));
+      steps.push(mkStep('block', {l:x.l, w:x.w, kind:kd, phase:2, reviewExtra:true}));
+    });
   }
 
-  d.quiz.forEach(function(q, i){ steps.push(mkStep('textbookQuiz', {q:q, qi:i, qtotal:d.quiz.length})); });
+  // 교과서 지정 짝맞추기 (모든 글자·단어를 배운 뒤)
+  if(d.match){
+    steps.push(mkStep('match', {kind:d.match.kind, title:d.match.title, pairs:d.match.pairs, phase:2}));
+  }
+
+  // 교과서 확인 퀴즈 137문항 — 오늘 배운 글자·단어·개념 뒤에. 보기의 안 배운 것은 배운 것으로 바꿈
+  (d.quiz || []).forEach(function(q, i){
+    var nq = sanitizeTextbookQuiz(q, seen);
+    steps.push(mkStep('textbookQuiz', {q:nq, qi:i, qtotal:d.quiz.length, phase:2}));
+  });
+
+  // 확인 문제 (정답 보기)
+  d.items.forEach(function(it){
+    if(it.k === 'check') steps.push(mkStep('check', {u:it.u, i:it.i, phase:2}));
+    else if(it.k === 'lcheck') steps.push(mkStep('lcheck', {l:it.l, i:it.i, phase:2}));
+  });
+
+  /* ===== ③ 3단계: 맨 마지막, 눈으로 다 익힌 뒤 손으로 따라쓰기 (2~3자) ===== */
+  var traceChars = [];
+  var budget = allHanja.length >= 6 ? 3 : 2;
+  allHanja.forEach(function(it){
+    if(traceChars.length >= budget) return;
+    if(traceChars.indexOf(it.c) >= 0) return;
+    if(!traceEligible(it.c)) return;
+    traceChars.push(it.c);
+  });
+  if(traceChars.length < 2){
+    // 오늘 새 한자가 없는 날(Day 10·27·40): 이전에 배우고 눈으로 맞춰 본 이 역 글자에서 고른다
+    var coreBefore = coreSeenBefore(day);
+    (DICT_BY_STATION[d.station] || []).forEach(function(c){
+      if(traceChars.length >= 2) return;
+      if(traceChars.indexOf(c) >= 0) return;
+      if(!coreBefore[c] || !traceEligible(c)) return;
+      traceChars.push(c);
+    });
+  }
+  traceChars.forEach(function(c){
+    var info = CHAR_INDEX[c];
+    steps.push(mkStep('trace', {l:(info && info.lesson) || '', char:c, phase:3, writeChallenge:true}));
+  });
+
   return steps;
 }
 function buildReviewQueue(chars){
-  var steps = [];
-  chars.forEach(function(c, i){
+  ensureSeen();
+  var nd = nextDay(); var upto = nd ? (nd - 1) : DATA.days.length;
+  var s = SEEN_THROUGH[Math.max(0, Math.min(upto, DATA.days.length))];
+  var seen = {hanja: cloneMap(s.hanja), words: cloneMap(s.words), idioms: cloneMap(s.idioms), covered:{}};
+  // 복습 글자와 같은 과(lesson)의 글자들은 이미 배운 것으로 본다(보기 후보가 모자라지 않게)
+  chars.forEach(function(c){
+    seen.hanja[c] = 1;
     var info = CHAR_INDEX[c]; if(!info) return;
-    steps.push(mkStep('meet', {l:info.lesson, char:c, review:true}));
-    steps.push(mkStep('hanjaQuiz', {l:info.lesson, char:c, dir:'a', review:true}));
-    steps.push(mkStep('hanjaQuiz', {l:info.lesson, char:c, dir:'b', review:true}));
-    if(i < 2) steps.push(mkStep('trace', {l:info.lesson, char:c, review:true}));
+    var l = DATA.lessons[info.lesson];
+    if(l) (l.hanja || []).forEach(function(h){ seen.hanja[h.char] = 1; });
+  });
+  var steps = [];
+  chars.forEach(function(c){
+    var info = CHAR_INDEX[c]; if(!info) return;
+    steps.push(mkStep('meet', {l:info.lesson, char:c, review:true, phase:1}));
+  });
+  chars.forEach(function(c){
+    var info = CHAR_INDEX[c]; if(!info) return;
+    steps.push(mkHanjaQuizStep(info.lesson, c, 'a', 2, seen, {review:true}));
+    steps.push(mkHanjaQuizStep(info.lesson, c, 'b', 2, seen, {review:true}));
+  });
+  chars.slice(0, 2).forEach(function(c){
+    var info = CHAR_INDEX[c]; if(!info) return;
+    steps.push(mkStep('trace', {l:info.lesson, char:c, review:true, phase:3}));
   });
   return steps;
 }
@@ -957,9 +1341,16 @@ function progressPct(){
   var total = sess.doneCount + remaining;
   return Math.round(sess.doneCount / Math.max(1, total) * 100);
 }
+function phaseBadge(step){
+  if(!step || !step.phase) return '';
+  var p = PHASE_INFO[step.phase]; if(!p) return '';
+  return '<div class="phase-badge ' + p.cls + '" id="phaseBadge" data-phase="' + step.phase + '">' +
+    '<span class="ph-num">' + p.num + '</span><span class="ph-title">' + esc(p.title) + '</span><span class="ph-sub">' + p.sub + '</span></div>';
+}
 function gameHeader(){
   var pct = progressPct();
   var comboCls = sess.combo >= 5 ? ' hot' : (sess.combo >= 2 ? ' on' : '');
+  var curStep = (sess.cur && sess.cur.step) ? sess.cur.step : sess.queue[sess.idx];
   return '<header class="g-top">' +
     '<div class="g-row">' +
       '<button class="back" data-act="s:exit" aria-label="그만 보기">←</button>' +
@@ -968,6 +1359,7 @@ function gameHeader(){
       '<div class="g-xp" id="gXp">⭐ <b id="gXpNum">' + sess.xp + '</b></div>' +
     '</div>' +
     '<div class="g-dayline"><span class="chip-station" style="background:' + sess.chipColor + '">' + esc(sess.chip) + '</span><span class="g-dt">' + esc(sess.title) + '</span></div>' +
+    phaseBadge(curStep) +
   '</header>';
 }
 function updateGameTop(animate){
@@ -1040,7 +1432,13 @@ function scheduleRetry(step){
   clone.retryCount = (step.retryCount || 0) + 1;
   clone.retryOf = step.uid;
   var pos = sess.idx + 2 + Math.floor(Math.random() * 2);
-  if(pos > sess.queue.length) pos = sess.queue.length;
+  // v3: 다시 만난 문제는 2단계(눈으로 익히기) 안에서만 — 3단계 따라쓰기보다 앞에 놓는다
+  var limit = sess.queue.length;
+  for(var i = sess.idx + 1; i < sess.queue.length; i++){
+    if(sess.queue[i].phase === 3){ limit = i; break; }
+  }
+  if(pos > limit) pos = limit;
+  if(pos < sess.idx + 1) pos = sess.idx + 1;
   sess.queue.splice(pos, 0, clone);
 }
 function onStepMiss(step){
@@ -1073,12 +1471,16 @@ function cardLabel(step, st){
   if(sess.mode === 'day'){ sname = stationOfDay(sess.day).no + ' · '; }
   switch(step.type){
     case 'concept': return sname + '개념';
-    case 'meet': return '👀 만남 카드' + (step.review ? ' · 복습' : ' · ' + sname.replace(' · ', ''));
+    case 'meet': return '👀 만남 카드' + (step.preMeet ? ' · 새 글자' : '') + (step.review ? ' · 복습' : ' · ' + sname.replace(' · ', ''));
     case 'hanjaQuiz': return '🎯 한자 퀴즈' + (step.retry ? ' · 다시 만난 문제' : '');
     case 'textbookQuiz': return '확인 퀴즈 ' + (step.qi + 1) + ' / ' + step.qtotal;
     case 'block': return '🧱 한자 블록 조립 · ' + (step.kind === 'idiom' ? '성어' : '단어');
     case 'trace': return '✍️ 손가락 필순 챌린지';
     case 'match': return '🧩 ' + step.title;
+    case 'wordIntro': return step.kind === 'idiom' ? '📖 성어 미리 보기' : '🧱 새 단어 미리 보기';
+    case 'idiomMean': return '📖 성어 · 겉뜻과 속뜻';
+    case 'idiomStory': return '📜 성어 이야기 · 유래';
+    case 'primer': return '📌 개념 미리 보기';
     case 'review': return '단원 정리 · ' + unitTitle(step.u) + ' ' + DATA.units[step.u].review.title;
     case 'check': return '확인 문제 · ' + DATA.units[step.u].review.checks[step.i].label;
     case 'lcheck': return '확인 문제 · ' + DATA.lessons[step.l].checks[step.i].label;
@@ -1137,6 +1539,8 @@ function htmlStep(step){
     case 'block': return htmlBlock(step);
     case 'trace': return htmlTrace(step);
     case 'match': return htmlMatch(step);
+    case 'wordIntro': return htmlWordIntro(step);
+    case 'primer': return htmlPrimer(step);
     case 'idiomMean': return htmlIdiomMean(step);
     case 'idiomStory': return htmlIdiomStory(step);
     case 'review': return htmlReview(step);
@@ -1180,8 +1584,8 @@ function htmlMeet(step){
     (h.note ? '<div class="note-box" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     '<div class="meet-btns">' +
       '<button class="stroke-btn blue" data-act="s:stroke" data-mode="anim">▶ 필순 보기</button>' +
-      '<button class="stroke-btn green" data-act="s:stroke" data-mode="trace">✍️ 따라 쓰기</button>' +
     '</div>' +
+    '<div class="mini-label">필순을 눈으로 먼저 보고, 따라쓰기는 맨 마지막에 해요</div>' +
     (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
     soundRow(false) +
     '</div>';
@@ -1211,8 +1615,8 @@ function ensureHanjaOptions(step){
   var st = ensureSt(step);
   if(st.options) return;
   var l = DATA.lessons[step.l]; var h = findHanja(l, step.char);
-  var k = step.retry ? 1 : 2;
-  var dis = pickDistractors(step.char, k);
+  // v3: 보기(방해꾼)는 buildDayQueue 때 이미 '배운 글자 안에서만' 골라 두었다 (step.dis)
+  var dis = (step.dis || []).slice(0, step.retry ? 1 : 2);
   var arr = [];
   if(step.dir === 'a'){
     arr.push({label: h.hun + ' ' + h.eum, char: step.char, glyph:false, correct:true});
@@ -1439,7 +1843,48 @@ function htmlIdiomMean(step){
       '<div class="idiom-row inner"><span class="ibadge">속뜻</span><div class="inner-b">' + tokHtml(v.inner || '', 'main') + '</div></div>' +
     '</div>' +
     (v.printed ? '<div class="note-box"><b>교과서 표기 안내</b>교과서에는 ‘' + esc(v.printed) + '’이라는 글자로 인쇄되어 있지만, 한자 카드의 음·뜻은 ‘낮 주’이고 정답 풀이는 ‘' + esc(v.reading) + '’이에요. 표준형은 ' + esc(v.word) + '이에요.</div>' : '') +
-    (hs.length ? '<div class="chip-stroke-row">' + hs.map(function(c){ return '<button class="chip-stroke" data-act="s:strokechar" data-char="' + c + '" data-mode="anim" aria-label="' + c + ' 필순 보기">' + c + '</button>'; }).join('') + '</div><div class="mini-label">글자를 누르면 필순이 열려요</div>' : '') +
+    '<div class="wi-chars-label">글자 하나씩 풀어 보면</div>' +
+    '<div class="wi-chars">' + v.word.split('').map(function(c){ var b = charBase(c); return '<button class="wi-char" data-act="s:strokechar" data-char="' + esc(c) + '" data-mode="anim" aria-label="' + esc(c + ' 필순 보기') + '"><b class="hanja">' + esc(c) + '</b>' + (b ? '<span class="wi-hun">' + esc(b.hun) + '</span><span class="wi-eum">' + esc(b.eum) + '</span>' : '') + '</button>'; }).join('') + '</div>' +
+    '<div class="mini-label">글자를 누르면 필순이 열려요</div>' +
+    soundRow(false) +
+    '</div>';
+}
+function htmlWordIntro(step){
+  var l = DATA.lessons[step.l]; var v = findVocab(l, step.w);
+  var isIdiom = step.kind === 'idiom';
+  var chars = v.word.split('');
+  var charSpeech = chars.map(function(c){ var b = charBase(c); return b ? (b.hun + ' ' + b.eum) : ''; }).filter(function(x){ return !!x; });
+  var speechParts = [v.reading, (isIdiom ? '겉뜻. ' : '뜻. ') + v.meaning];
+  if(isIdiom && v.inner) speechParts.push('속뜻. ' + v.inner);
+  SAY = {main: joinSpeech(speechParts.concat(charSpeech)), sub: ''};
+  var tiles = chars.map(function(c){
+    var b = charBase(c);
+    return '<div class="wi-char"><b class="hanja">' + esc(c) + '</b>' + (b ? '<span class="wi-hun">' + tokHtml(b.hun, 'main') + '</span><span class="wi-eum">' + tokHtml(b.eum, 'main') + '</span>' : '') + '</div>';
+  }).join('');
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<div class="word-big hanja wi-word">' + esc(v.word) + '</div>' +
+    '<div class="pron wi-reading">' + tokHtml(v.reading, 'main') + '</div>' +
+    '<div class="wi-meaning"><b>' + (isIdiom ? '겉뜻' : '뜻') + '</b> ' + tokHtml(v.meaning, 'main') + '</div>' +
+    (isIdiom && v.inner ? '<div class="wi-meaning inner"><b>속뜻</b> ' + tokHtml(v.inner, 'main') + '</div>' : '') +
+    (v.structure ? '<div class="wi-struct">짜임: ' + esc(v.structure) + '</div>' : '') +
+    '<div class="wi-chars-label">글자 하나씩 풀어 보면</div>' +
+    '<div class="wi-chars">' + tiles + '</div>' +
+    '<div class="wi-hint">이제 이 글자들로 ‘' + esc(v.reading) + '’를 조립해 볼까요?</div>' +
+    soundRow(false) +
+    '</div>';
+}
+function htmlPrimer(step){
+  var pd = PRIMER_DATA[step.kind] || PRIMER_DATA.principles;
+  SAY = {main: joinSpeech([pd.title].concat(pd.rows.map(function(r){ return r[0] + '. ' + r[1]; }))), sub: ''};
+  var rows = pd.rows.map(function(r){
+    return '<div class="primer-row"><b class="primer-term word-tok" data-say="main">' + esc(r[0]) + '</b><div class="primer-def">' + tokHtml(r[1], 'main') + '</div></div>';
+  }).join('');
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<h2 class="card-title">' + tokHtml(pd.title, 'main') + '</h2>' +
+    '<div class="primer-list">' + rows + '</div>' +
+    '<div class="note-box">퀴즈 보기로 나오는 말이에요. 지금은 눈으로 쓱 보고 넘어가도 좋아요.</div>' +
     soundRow(false) +
     '</div>';
 }
@@ -1617,7 +2062,7 @@ function canAdvance(step){
   var st = ensureSt(step);
   switch(step.type){
     case 'concept': case 'idiomStory': case 'review': case 'play': return !!st.listened;
-    case 'meet': case 'idiomMean': return true;
+    case 'meet': case 'idiomMean': case 'wordIntro': case 'primer': return true;
     case 'check': case 'lcheck': return !!st.revealed;
     case 'hanjaQuiz': case 'textbookQuiz': return !!st.solved;
     case 'block': return !!st.solved;
@@ -1637,7 +2082,7 @@ function updateBar(){
   var gate = isReadGateStep(step);
   switch(step.type){
     case 'concept': case 'idiomStory': case 'review': case 'play': label = can ? '알겠어요 ▶' : '🔊 먼저 듣기를 눌러 끝까지 읽어 보세요'; break;
-    case 'meet': case 'idiomMean': label = '알겠어요 ▶'; break;
+    case 'meet': case 'idiomMean': case 'wordIntro': case 'primer': label = '알겠어요 ▶'; break;
     case 'check': case 'lcheck': label = can ? '다음 ▶' : '정답을 본 다음에 다음으로'; break;
     case 'hanjaQuiz': case 'textbookQuiz': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '보기를 골라 봐요'; break;
     case 'block': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '타일을 순서대로 눌러 봐요'; break;
@@ -2203,16 +2648,13 @@ function closeModal(){
 function guideModal(){
   openModal(
     '<h2>🧭 학습 안내</h2>' +
-    '<p><b>여준이 한문 1호선 v2</b>는 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요.</p>' +
-    '<h3>이렇게 써요</h3>' +
+    '<p><b>여준이 한문 1호선 v3</b>는 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요. <b>안 배운 한자는 절대 퀴즈에 나오지 않아요!</b></p>' +
+    '<h3>세션은 이 순서로 흘러요 (상단 배지로 현재 단계를 보여 줘요)</h3>' +
     '<ol>' +
-      '<li><b>홈</b>에서 오늘의 Day 버튼 하나만 누르면 게임 세션이 시작돼요. (한 화면에 한 가지 과제!)</li>' +
-      '<li><b>👀 만남 카드</b>: 큰 한자, 소리(1.0x·0.7x), 필순 미니 자동 재생, 뜻·이야기와 쓰이는 곳을 함께 봐요. <b>▶ 필순 보기</b>·<b>✍️ 따라 쓰기</b>는 바로 열려요.</li>' +
-      '<li><b>🎯 양방향 한자 퀴즈</b>: 한자 → 훈·음, 훈·음 → 한자. 비슷하게 생긴 글자를 보기로 섞어요.</li>' +
-      '<li><b>✍️ 손가락 따라쓰기</b>: 연한 글씨 위를 손가락으로 한 획씩 따라 써요. 언제든 <b>💡 다음 획 힌트</b>, <b>⏭ 다음으로</b>를 누를 수 있고, 판정은 아주 넉넉해요.</li>' +
-      '<li><b>🧱 한자 블록 조립</b>: 뜻을 보고 한자 타일을 순서대로 눌러 단어·성어를 만들어요.</li>' +
-      '<li><b>🧩 짝 맞추기</b>: 타이머 없이 짝을 찾아요.</li>' +
-      '<li>틀려도 빨간 X·감점·타이머·하트가 없어요. 2~3문제 뒤에 <b>같은 문제를 다시 만나</b> 맞혀 보면 돼요.</li>' +
+      '<li><b>① 1단계 · 눈도장 찍기 (👀 먼저 배워요)</b>: 개념 카드(끝까지 듣기)와 <b>👀 만남 카드</b>. 오늘의 한자를 2~3글자씩 묶어 1글자씩 크게 만나요: 한자·미니 필순 자동 재생·소리(0.82x·0.62x)·뜻과 이야기·쓰이는 곳. 따라쓰기는 아직 안 해요.</li>' +
+      '<li><b>② 2단계 · 눈으로 반복 익히기 (🎮 반복해서 눈에 익혀요)</b>: 방금 배운 글자만으로 <b>한자→훈·음</b>, <b>훈·음→한자</b>, <b>짝 맞추기</b>를 2~3번 반복하고, 배운 글자로 만든 <b>단어·성어</b>는 글자 풀이를 먼저 본 뒤 블록으로 조립해요. 교과서 확인 퀴즈도 이 단계에 나와요(보기까지 전부 배운 것만!).</li>' +
+      '<li><b>③ 3단계 · 마지막에 손으로 쓰기 (✍️ 이제 써 볼까요?)</b>: 눈으로 다 익힌 맨 마지막에만 오늘의 핵심 한자 2~3자를 손가락으로 따라 써요. 💡 다음 획 힌트·⏭ 다음으로가 항상 있어요.</li>' +
+      '<li>틀려도 빨간 X·감점·타이머·하트가 없어요. 2~3문제 뒤에 <b>같은 문제를 다시 만나</b> 맞혀 보면 돼요(다시 만난 문제도 2단계 안에만 나와요).</li>' +
       '<li>한 번에 못 맞힌 한자는 <b>🔁 헷갈린 한자 복습</b>에 자동으로 모여요. 홈에서 한 번에 다시 시작할 수 있어요.</li>' +
       '<li>Day를 마치면 도장이 <b>자동으로</b> 찍혀요. 종이 워크북을 했거나 엄마가 확인해 준 날은 <b>🎫 40일 도장판</b>에서 칸을 눌러 <b>수동 도장</b>(✋)을 찍어요.</li>' +
     '</ol>' +
@@ -2237,7 +2679,7 @@ function guideModal(){
   );
 }
 function backupJSON(){
-  return JSON.stringify({app:'yeojun-hanmun', v:2, exportedAt:new Date().toISOString(), stamp40: stampState, progress: progState, srs: srsState});
+  return JSON.stringify({app:'yeojun-hanmun', v:3, exportedAt:new Date().toISOString(), stamp40: stampState, progress: progState, srs: srsState});
 }
 function settingsModal(){
   openModal(
@@ -2250,7 +2692,7 @@ function settingsModal(){
     '<button class="btn warm" style="width:100%;margin-top:8px" data-act="restore:apply">복원하기</button>' +
     '<h3>처음부터</h3>' +
     '<button class="btn ghost danger" style="width:100%" data-act="reset:all">전체 초기화 (도장·연습 기록·복습함 모두 지움)</button>' +
-    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v2 (듀오링고 게임 + 필순 애니메이션/따라쓰기 · 2026-12-25)</p>' +
+    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v3 (3단계 눈도장→눈 반복→쓰기 · 안 배운 한자 출제 0건 · 2026-12-25)</p>' +
     '<button class="btn primary big close" data-act="modal:close">닫기</button>'
   );
 }
@@ -2410,6 +2852,171 @@ if('serviceWorker' in navigator && /^https?:/.test(location.protocol) && locatio
   });
 }
 
+/* ---------- v3 전수 감사 (화면에는 안 보임) ---------- */
+// Day 1~40 큐를 모두 만들어, '안 배운 한자 보기 0건' · '쓰기 전 눈 인식 0건' · '내용 누락 0건'을 검사한다.
+function auditV3All(){
+  ensureSeen();
+  var res = {
+    version: 'v3',
+    unseen_distractor_count: 0,
+    write_before_recognize_count: 0,
+    unseen_detail: [],
+    write_detail: [],
+    concept_detail: [],
+    phase_detail: [],
+    target_detail: [],
+    sanitized_replaced: 0, sanitized_dropped: 0, sanitized_quizzes: 0,
+    short_option_quiz: [],
+    exposure_fail: [],
+    days: []
+  };
+  var taught = {}, recognized = {}, wordsSeen = {}, idiomsSeen = {}, covered = {};
+  var allMeets = {}, blockWords = {}, blockIdioms = {}, wordBlocks = 0, idiomBlocks = 0, quizCount = 0;
+  function unseen(dayNum, where, ch){ res.unseen_detail.push({day: dayNum, where: where, char: ch}); }
+  function conceptViol(dayNum, term, where){ res.concept_detail.push({day: dayNum, where: where, term: term}); }
+
+  for(var day = 1; day <= DATA.days.length; day++){
+    var d = DATA.days[day-1];
+    var q = buildDayQueue(day);
+    var sawPhase3 = false;
+    var todayHanja = d.items.filter(function(it){ return it.k === 'hanja'; }).map(function(it){ return it.c; });
+    var expo = {};
+    todayHanja.forEach(function(c){ expo[c] = {a:0, b:0, match:0}; });
+    var dayStat = {day:day, steps:q.length, phase1:0, phase2:0, phase3:0, traces:[], primers:[], quiz:(d.quiz||[]).length, replaced:0, dropped:0, meets:0, blocks:0};
+    q.forEach(function(step){
+      if(step.phase === 1) dayStat.phase1++; else if(step.phase === 2) dayStat.phase2++; else if(step.phase === 3) dayStat.phase3++;
+      if(step.phase === 3) sawPhase3 = true;
+      else if(sawPhase3){ res.phase_detail.push({day:day, step:step.type, msg:'3단계 뒤에 1·2단계 카드'}); }
+      if(!step.phase) res.phase_detail.push({day:day, step:step.type, msg:'phase 없음'});
+      switch(step.type){
+        case 'concept': {
+          var c = DATA.lessons[step.l].concepts[step.i];
+          coversTermsInText(c.title + ' ' + c.explain + ' ' + (c.example || ''), covered);
+          break;
+        }
+        case 'review': {
+          coversTermsInText(DATA.units[step.u].review.summary[step.i] || '', covered);
+          break;
+        }
+        case 'primer': {
+          (step.terms || []).forEach(function(t){ covered[t] = 1; });
+          dayStat.primers.push(step.kind);
+          break;
+        }
+        case 'meet': {
+          taught[step.char] = 1; allMeets[step.char] = (allMeets[step.char] || 0) + 1; dayStat.meets++;
+          break;
+        }
+        case 'wordIntro': {
+          step.w.split('').forEach(function(ch){ if(!taught[ch]) unseen(day, 'wordIntro:' + step.w, ch); });
+          wordsSeen[step.w] = 1;
+          break;
+        }
+        case 'idiomStory': case 'idiomMean': {
+          step.w.split('').forEach(function(ch){ if(!taught[ch]) unseen(day, step.type + ':' + step.w, ch); });
+          wordsSeen[step.w] = 1; idiomsSeen[step.w] = 1;
+          break;
+        }
+        case 'block': {
+          step.w.split('').forEach(function(ch){ if(!taught[ch]) unseen(day, 'block:' + step.w, ch); });
+          if(!wordsSeen[step.w]) res.target_detail.push({day:day, step:'block', w:step.w, msg:'단어 미리보기 없이 조립'});
+          if(step.kind === 'idiom'){ blockIdioms[step.w] = 1; idiomBlocks++; } else { blockWords[step.w] = 1; wordBlocks++; }
+          dayStat.blocks++;
+          break;
+        }
+        case 'hanjaQuiz': {
+          if(!taught[step.char]) res.target_detail.push({day:day, step:'hanjaQuiz', c:step.char, msg:'안 배운 글자 출제'});
+          [step.char].concat(step.dis || []).forEach(function(ch){ if(!taught[ch]) unseen(day, 'hanjaQuiz:' + step.char + '/' + step.dir, ch); });
+          if(1 + (step.dis || []).length < 2) res.short_option_quiz.push({day:day, type:'hanjaQuiz', target:step.char, options:[step.char].concat(step.dis || [])});
+          recognized[step.char] = 1;
+          if(expo[step.char]) expo[step.char][step.dir] = (expo[step.char][step.dir] || 0) + 1;
+          break;
+        }
+        case 'match': {
+          (step.pairs || []).forEach(function(p){
+            if(step.kind === 'hanja_hun' || step.kind === 'hanja_eum'){
+              if(!taught[p[0]]) unseen(day, 'match:' + step.title, p[0]);
+              recognized[p[0]] = 1;
+              if(expo[p[0]]) expo[p[0]].match++;
+            } else if(step.kind === 'word_struct'){
+              if(!wordsSeen[p[0]]) res.target_detail.push({day:day, step:'match', w:p[0], msg:'안 배운 단어'});
+              p[0].split('').forEach(function(ch){ if(!taught[ch]) unseen(day, 'match:' + p[0], ch); });
+              if(!covered[p[1]]) conceptViol(day, p[1], 'match:' + p[0]);
+            } else if(step.kind === 'idiom_inner'){
+              if(!wordsSeen[p[0]]) res.target_detail.push({day:day, step:'match', w:p[0], msg:'안 배운 성어'});
+              p[0].split('').forEach(function(ch){ if(!taught[ch]) unseen(day, 'match:' + p[0], ch); });
+            }
+          });
+          break;
+        }
+        case 'textbookQuiz': {
+          var tq = step.q; var t = tq.t;
+          var tgt = tq.char || tq.word || tq.idiom || '';
+          if(t === 'hanja_hun' || t === 'hanja_eum' || t === 'hanja_pr'){
+            if(!taught[tgt]) res.target_detail.push({day:day, step:t, c:tgt, msg:'안 배운 글자 문제'});
+            recognized[tgt] = 1;
+            if(t === 'hanja_eum' || t === 'hanja_hun'){ /* 글자 인식 확인 */ }
+          } else {
+            if(!wordsSeen[tgt]) res.target_detail.push({day:day, step:t, w:tgt, msg:'안 배운 단어·성어 문제'});
+            tgt.split('').forEach(function(ch){ if(charBase(ch) && !taught[ch]) unseen(day, t + ':target:' + tgt, ch); });
+          }
+          if((tq.options || []).length < 2) res.short_option_quiz.push({day:day, type:t, target:tgt, options:tq.options});
+          var seenOpts = {};
+          (tq.options || []).forEach(function(o){ if(seenOpts[o]) res.short_option_quiz.push({day:day, type:t + ':dup', target:tgt, options:tq.options}); seenOpts[o] = 1; });
+          (tq.options || []).forEach(function(o, i){
+            if(i === tq.answer) return;
+            if(!optionSafe(t, o, {hanja: taught, words: wordsSeen, idioms: idiomsSeen, covered: covered})){
+              if(t === 'hanja_pr' || t === 'vocab_struct') conceptViol(day, o, t + ':' + tgt);
+              else unseen(day, t + ':' + tgt, o);
+            }
+          });
+          if(tq._v3){
+            res.sanitized_replaced += tq._v3.replaced; res.sanitized_dropped += tq._v3.dropped;
+            if(tq._v3.replaced || tq._v3.dropped) res.sanitized_quizzes++;
+            dayStat.replaced += tq._v3.replaced; dayStat.dropped += tq._v3.dropped;
+          }
+          quizCount++;
+          break;
+        }
+        case 'trace': {
+          dayStat.traces.push(step.char);
+          if(!(taught[step.char] && recognized[step.char])) res.write_detail.push({day:day, char:step.char, taught:!!taught[step.char], recognized:!!recognized[step.char]});
+          break;
+        }
+      }
+    });
+    todayHanja.forEach(function(c){
+      var e = expo[c] || {};
+      if(!(e.a >= 1 && e.b >= 1) || ((e.a || 0) + (e.b || 0) + (e.match || 0)) < 3) res.exposure_fail.push({day:day, char:c, a:e.a||0, b:e.b||0, match:e.match||0});
+    });
+    res.days.push(dayStat);
+  }
+  res.unseen_distractor_count = res.unseen_detail.length;
+  res.write_before_recognize_count = res.write_detail.length;
+  res.concept_violation_count = res.concept_detail.length;
+  res.phase_order_violation_count = res.phase_detail.length;
+  res.target_unseen_count = res.target_detail.length;
+  res.exposure_fail_count = res.exposure_fail.length;
+  res.short_option_quiz_count = res.short_option_quiz.length;
+
+  var dayWordItems = []; var dayIdiomItems = {};
+  DATA.days.forEach(function(dd){ dd.items.forEach(function(it){ if(it.k === 'word') dayWordItems.push(it.w); else if(it.k === 'idiom') dayIdiomItems[it.w] = 1; }); });
+  var wordItemUnique = {}; dayWordItems.forEach(function(w){ wordItemUnique[w] = 1; });
+  var missingChars = DICT_LIST.filter(function(c){ return !allMeets[c]; });
+  var missingWords = Object.keys(wordItemUnique).filter(function(w){ return !blockWords[w]; });
+  var missingIdioms = Object.keys(dayIdiomItems).filter(function(w){ return !blockIdioms[w]; });
+  res.content = {
+    dictChars: DICT_LIST.length, charsMet: DICT_LIST.length - missingChars.length, missingChars: missingChars,
+    extraWordChars: Object.keys(allMeets).filter(function(c){ return !CHAR_INDEX[c]; }).sort(),
+    wordItemOccurrences: dayWordItems.length, uniqueWordItems: Object.keys(wordItemUnique).length, wordBlocks: wordBlocks, missingWords: missingWords,
+    idiomCount: Object.keys(dayIdiomItems).length, idiomBlocks: idiomBlocks, missingIdioms: missingIdioms,
+    textbookQuizQuestions: quizCount,
+    traceSteps: res.days.reduce(function(a, x){ return a + x.traces.length; }, 0),
+    daysMissingPhase: res.days.filter(function(x){ return !(x.phase1 > 0 && x.phase2 > 0 && x.phase3 > 0); }).map(function(x){ return x.day; })
+  };
+  return res;
+}
+
 /* ---------- test hooks ---------- */
 window.__hanmunTest = {
   getState: function(){
@@ -2555,6 +3162,38 @@ window.__hanmunTest = {
       if((typeof pred === 'function' && pred(st)) || (typeof pred === 'string' && st.type === pred)){ sess.idx = i; renderStep(false); return i; }
     }
     return -1;
+  },
+  /* ---- v3: 3단계 배지 + 전수 감사 ---- */
+  auditV3: auditV3All,
+  getPhase: function(){
+    if(!sess || !sess.cur) return null;
+    var step = sess.cur.step;
+    var b = $('phaseBadge');
+    return {phase: step.phase || null, type: step.type, badge: b ? b.textContent : null, cls: b ? b.className : null};
+  },
+  getQueueSummary: function(){
+    if(!sess) return null;
+    return sess.queue.map(function(s){ return {uid:s.uid, type:s.type, phase:s.phase, char:s.char, w:s.w, l:s.l, kind:s.kind, dir:s.dir, retry:!!s.retry}; });
+  },
+  dumpAllQueues: function(){
+    var out = [];
+    for(var day = 1; day <= DATA.days.length; day++){
+      var q = buildDayQueue(day);
+      out.push({day:day, steps: q.map(function(s){
+        var o = {type:s.type, phase:s.phase};
+        if(s.type === 'meet') o.char = s.char;
+        if(s.type === 'hanjaQuiz'){ o.char = s.char; o.dir = s.dir; o.dis = s.dis || []; }
+        if(s.type === 'match'){ o.kind = s.kind; o.pairs = s.pairs; }
+        if(s.type === 'block' || s.type === 'wordIntro' || s.type === 'idiomMean' || s.type === 'idiomStory'){ o.w = s.w; o.kind = s.kind; }
+        if(s.type === 'textbookQuiz'){ o.q = {t:s.q.t, char:s.q.char, word:s.q.word, idiom:s.q.idiom, options:s.q.options, answer:s.q.answer}; }
+        if(s.type === 'trace') o.char = s.char;
+        if(s.type === 'primer') o.terms = s.terms;
+        if(s.type === 'concept') o.concept = s.l + '#' + s.i;
+        if(s.type === 'review') o.review = s.u + '#' + s.i;
+        return o;
+      })});
+    }
+    return out;
   }
 };
 })();

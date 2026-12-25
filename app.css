@@ -426,3 +426,36 @@ body.in-session .gbar{display:flex}
   .choice{flex:1; min-width:140px}
   .choices.glyph-row{flex-wrap:nowrap}
 }
+
+/* ---------- v3: 3단계 배지 (① 눈도장 → ② 눈 반복 → ③ 손으로 쓰기) ---------- */
+.phase-badge{display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin:6px 2px 0; padding:5px 10px; border-radius:12px; font-size:12.5px; font-weight:800; line-height:1.25}
+.phase-badge .ph-num{flex:none; padding:1px 8px; border-radius:999px; font-size:11.5px; color:#fff; font-weight:800}
+.phase-badge .ph-title{font-weight:800}
+.phase-badge .ph-sub{font-weight:700; opacity:.88}
+.phase-badge.p1{background:#EAF1FF; color:#1F3A68}
+.phase-badge.p1 .ph-num{background:#3D6FE0}
+.phase-badge.p2{background:#E3F7EE; color:#0B5A3F}
+.phase-badge.p2 .ph-num{background:#19A974}
+.phase-badge.p3{background:#FFEEDC; color:#7A3E00}
+.phase-badge.p3 .ph-num{background:#F28B30}
+
+/* ---------- v3: 단어 미리보기(글자 풀이) · 개념 미리보기 ---------- */
+.wi-word{font-size:48px; font-weight:700; line-height:1.15; text-align:center}
+.wi-reading{font-size:24px; color:var(--primary); font-weight:800; margin:2px 0 8px; text-align:center}
+.wi-meaning{font-size:17px; font-weight:700; line-height:1.5; text-align:center; color:var(--ink)}
+.wi-meaning b{display:inline-block; background:#FFF1DF; color:#8A4B08; border-radius:999px; padding:1px 8px; font-size:12px; margin-right:4px; vertical-align:2px}
+.wi-meaning.inner{margin-top:6px; color:#0B5A3F}
+.wi-meaning.inner b{background:#E3F7EE; color:#0B5A3F}
+.wi-struct{text-align:center; font-size:13px; font-weight:800; color:var(--ink-soft); margin-top:6px}
+.wi-chars-label{text-align:center; font-size:13px; font-weight:800; color:var(--ink-soft); margin-top:14px}
+.wi-chars{display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:8px}
+.wi-char{flex:1 1 0; max-width:110px; min-width:74px; border:none; border-radius:18px; background:#F4F8FF; border:2px solid #DCE8FF; padding:8px 4px; display:flex; flex-direction:column; align-items:center; gap:1px; color:var(--ink)}
+button.wi-char:active{background:#E6EEFF}
+.wi-char .hanja{font-family:var(--hanja); font-size:40px; font-weight:700; line-height:1.1}
+.wi-char .wi-hun{font-size:13px; font-weight:800; color:var(--navy)}
+.wi-char .wi-eum{font-size:12px; font-weight:800; color:var(--primary)}
+.wi-hint{text-align:center; font-size:13.5px; font-weight:800; color:var(--primary); margin-top:12px}
+.primer-list{display:flex; flex-direction:column; gap:8px; margin-top:8px}
+.primer-row{background:#F4F8FF; border-radius:16px; padding:10px 12px; text-align:left}
+.primer-row .primer-term{display:inline-block; font-size:17px; font-weight:800; color:var(--navy); margin-bottom:2px}
+.primer-row .primer-def{font-size:15px; font-weight:600; line-height:1.5; color:var(--ink)}
