@@ -10,6 +10,11 @@ var DATA = window.HANMUN_DATA;
 var HZ = window.HANZI_DATA || {};
 var HZ_META = window.HANZI_META || {};
 var HAS_HZ = (typeof HanziWriter !== 'undefined');
+function hzLoader(char, onLoad, onError){
+  var d = HZ[char];
+  if(d){ try{ onLoad(d); }catch(e){ if(onError) onError(e); } }
+  else if(onError){ onError(new Error('no stroke data for ' + char)); }
+}
 
 /* ---------- storage keys (v1 호환) ---------- */
 var K_STAMP = 'yeojun_hanmun_stamp40_v1';
@@ -423,7 +428,7 @@ function startSheetAnim(){
   updateSheetCount('0 / ' + n + '획');
   setSheetMsg(s.speed === 'slow' ? '천천히 그려요. 획 순서를 눈으로 따라가 보세요!' : '획이 하나씩 그려져요. 순서를 눈으로 따라가 보세요!', '');
   if(!HAS_HZ){ setSheetMsg('이 브라우저에서는 필순 애니메이션을 쓸 수 없어요.', ''); return; }
-  var w = HanziWriter.create(el, s.char, {width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#CFDAF0', strokeColor:'#1F3A68', strokeFadeDuration:180, strokeAnimationSpeed:speedVal});
+  var w = HanziWriter.create(el, s.char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#CFDAF0', strokeColor:'#1F3A68', strokeFadeDuration:180, strokeAnimationSpeed:speedVal});
   s.writer = w;
   var i = 0;
   try{ w.hideCharacter({duration:0}); }catch(e){}
@@ -456,7 +461,7 @@ function startSheetTrace(){
   updateSheetCount('0 / ' + n + '획');
   setSheetMsg('연한 글씨를 따라 손가락으로 한 획씩 써 보세요.', '');
   if(!HAS_HZ){ setSheetMsg('이 브라우저에서는 따라쓰기를 쓸 수 없어요.', ''); return; }
-  var w = HanziWriter.create(el, s.char, {width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
+  var w = HanziWriter.create(el, s.char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
   s.writer = w;
   w.quiz({
     onCorrectStroke: function(d){
@@ -1336,7 +1341,7 @@ function initMeetMini(step){
   }
   var size = el.clientWidth || 108;
   try{
-    var mini = HanziWriter.create(el, step.char, {width:size, height:size, padding:8, showOutline:true, showCharacter:false, outlineColor:'#D5DFF2', strokeColor:'#2E5FD0', strokeFadeDuration:120, strokeAnimationSpeed:1.8, delayBetweenStrokes:180});
+    var mini = HanziWriter.create(el, step.char, {charDataLoader:hzLoader, width:size, height:size, padding:8, showOutline:true, showCharacter:false, outlineColor:'#D5DFF2', strokeColor:'#2E5FD0', strokeFadeDuration:120, strokeAnimationSpeed:1.8, delayBetweenStrokes:180});
     sess.cur.mini = mini;
     mini.animateCharacter({});
   }catch(e){
@@ -1357,7 +1362,7 @@ function initSessionTrace(step){
   var n = strokeCount(step.char); st.n = n;
   var w;
   try{
-    w = HanziWriter.create(el, step.char, {width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
+    w = HanziWriter.create(el, step.char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
   }catch(e){ st.done = true; st.skipped = true; setTraceMsg('필순 연습을 시작하지 못했어요.', ''); updateBar(); return; }
   sess.cur.writer = w;
   w.quiz({
@@ -2246,6 +2251,11 @@ window.__hanmunTest = {
   reveal: function(){ onReveal(); },
   traceHint: function(){ onTraceHint(); },
   traceSkip: function(){ onTraceSkip(); },
+  sheetSkip: function(){ sheetSkip(); },
+  sheetHint: function(){ sheetHint(); },
+  sheetNav: function(dir){ sheetNav(dir); },
+  sheetReplay: function(){ if(sheetS){ if(sheetS.mode === 'anim') startSheetAnim(); else startSheetTrace(); } },
+  sheetSpeed: function(sp){ if(sheetS && sheetS.speed !== sp){ sheetS.speed = sp; sheetS.msg = ''; sheetS.msgCls = ''; renderSheet(); } },
   restChoice: function(i){ onRestChoice(i); },
   modalClose: function(){ closeModal(); },
   guide: guideModal,
