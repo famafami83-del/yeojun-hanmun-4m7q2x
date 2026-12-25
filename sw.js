@@ -1,5 +1,6 @@
 // 여준이 한문 1호선 v2 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
 // v2: 문서(index.html)는 network-first(새 버전을 빨리 받기), 앱 파일·데이터·아이콘은 cache-first
+// build: 2026-12-25 QA-3
 const CACHE = 'yeojun-hanmun-v2';
 const SHELL = [
   './', './index.html', './app.css', './app.js',
