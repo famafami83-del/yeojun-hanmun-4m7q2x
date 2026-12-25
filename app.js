@@ -2547,6 +2547,14 @@ window.__hanmunTest = {
   getTokens: function(part){
     part = part || 'main';
     return collectSayTokens(part).map(function(el){ return el.textContent; });
+  },
+  gotoStep: function(pred){
+    if(!sess) return -1;
+    for(var i=Math.max(0, sess.idx);i<sess.queue.length;i++){
+      var st = sess.queue[i];
+      if((typeof pred === 'function' && pred(st)) || (typeof pred === 'string' && st.type === pred)){ sess.idx = i; renderStep(false); return i; }
+    }
+    return -1;
   }
 };
 })();
