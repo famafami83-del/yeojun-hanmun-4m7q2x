@@ -685,13 +685,16 @@ function buildDayQueue(day){
   var hasExistingMatch = !!d.match;
 
   if(isReviewDay){
-    // 단원 복습 Day: 단어 블록 2개 + 대표 한자 따라쓰기 1개 + 기존 짝맞추기 + 확인 퀴즈
-    var pool = unitPool(d.unit).filter(function(x){ return x.len >= 2 && x.len <= 4; });
-    if(d.unit === 'IV'){ var idioms = pool.filter(function(x){ return x.t === 'idiom'; }); if(idioms.length >= 2) pool = idioms; }
-    shuffle(pool);
-    pool.slice(0, 2).forEach(function(x){ steps.push(mkStep('block', {l:x.l, w:x.w, kind:(x.t === 'idiom' ? 'idiom' : 'word')})); });
+    // 단원 복습 Day: (단어 카드가 적은 날만) 단어 블록 2개 + 대표 한자 따라쓰기 1개 + 기존 짝맞추기 + 확인 퀴즈
+    var existingBlocks = d.items.filter(function(it){ return it.k === 'word' || (it.k === 'idiom' && it.part === 'mean'); }).length;
+    if(existingBlocks < 3){
+      var pool = unitPool(d.unit).filter(function(x){ return x.len >= 2 && x.len <= 4; });
+      if(d.unit === 'IV'){ var idioms = pool.filter(function(x){ return x.t === 'idiom'; }); if(idioms.length >= 2) pool = idioms; }
+      shuffle(pool);
+      pool.slice(0, 2).forEach(function(x){ steps.push(mkStep('block', {l:x.l, w:x.w, kind:(x.t === 'idiom' ? 'idiom' : 'word')})); });
+    }
     var stChars = DICT_BY_STATION[d.station] || [];
-    var traceCands = stChars.filter(function(c){ var n = strokeCount(c); return n >= 4 && n <= 12; });
+    var traceCands = existingBlocks >= 3 ? [] : stChars.filter(function(c){ var n = strokeCount(c); return n >= 4 && n <= 12; });
     if(traceCands.length){ var tc = traceCands[Math.floor(Math.random()*traceCands.length)]; steps.push(mkStep('trace', {l:CHAR_INDEX[tc].lesson, char:tc})); }
   }
 
@@ -886,7 +889,7 @@ function awardCorrect(step, baseXp){
   st.xpAwarded = xp;
   addXP(xp, true);
   if(st.wrongCount === 0){
-    sess.firstTry++;
+    if(!step.retry) sess.firstTry++;
     bumpCombo();
   }
   if(curView === 'session' && !sess.finished) updateBar();
