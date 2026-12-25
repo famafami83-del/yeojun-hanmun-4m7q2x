@@ -2263,7 +2263,9 @@ function memoBlock(step, st, dw){
     '<button class="memo-toggle" data-act="infer:memo">' + toggleLabel + '</button>';
   if(open){
     var bonusLine = hasBonus
-      ? (required ? '✅ 이 단어 보너스는 이미 받았어요 · 오늘 문장을 저장하면 다음으로 가요!' : '✅ 이 단어 보너스는 이미 받았어요 (수정 저장은 언제든 OK)')
+      ? (required
+          ? (saved ? '✅ 오늘 문장 저장 완료! 단어 노트에 남았어요.' : '✅ 이 단어 보너스는 이미 받았어요 · 오늘 문장을 저장하면 다음으로 가요!')
+          : '✅ 이 단어 보너스는 이미 받았어요 (수정 저장은 언제든 OK)')
       : '🎁 지금 쓰면 <b>+50 XP 대박 보너스!</b> <span>(단어마다 1번)</span>';
     var promptLine = required
       ? '‘<b>' + esc(dw.w) + '</b>’' + roParticleFor(dw.w) + ' 짧은 한 문장만 써 보세요. <span class="memo-req">필수</span>'
