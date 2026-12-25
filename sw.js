@@ -1,7 +1,7 @@
-// 여준이 한문 1호선 v3.2 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
-// v3.2: 문서(index.html)는 network-first(새 버전을 빨리 받기), 앱 파일·데이터·아이콘은 cache-first
-// build: 2026-12-25 v3.2 따라쓰기 칸 획순 번호 배지 (medians 시작점 → SVG 오버레이, 회차별 표시·충돌 방지)
-const CACHE = 'yeojun-hanmun-v3.2';
+// 여준이 한문 1호선 v3.3 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
+// v3.3: 문서(index.html)는 network-first(새 버전을 빨리 받기), 앱 파일·데이터·아이콘은 cache-first
+// build: 2026-12-25 v3.3 만남 카드 획순 번호 배지 + 필순·듣기 게이트 + 전날/주간 눈 복습
+const CACHE = 'yeojun-hanmun-v3.3';
 const SHELL = [
   './', './index.html', './app.css', './app.js',
   './hanzi-writer.min.js', './hanzi_data.js', './hanmun_data.js',

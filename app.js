@@ -58,6 +58,8 @@ if(!progState || typeof progState !== 'object') progState = {v:1, perf:{journal:
 if(!progState.perf) progState.perf = {journal:0, formation:0};
 if(typeof progState.xp !== 'number') progState.xp = 0;
 if(!progState.metSeen || typeof progState.metSeen !== 'object') progState.metSeen = {};
+// v3.3: 만남 카드에서 듣기(0.82x/0.62x)를 끝까지 들은 글자 — 재방문 시 유지
+if(!progState.metListened || typeof progState.metListened !== 'object') progState.metListened = {};
 // v3.1: 이미 필순 애니메이션을 끝까지 본 글자(만남 카드) — 다시 만나면 잠금 없이 바로 활성
 function meetWatched(step, st){
   if(st && st.meetDone) return true;
@@ -69,6 +71,13 @@ function markMeetWatched(step){
   if(!progState.metSeen) progState.metSeen = {};
   if(step && step.char && !progState.metSeen[step.char]){ progState.metSeen[step.char] = 1; saveProg(); }
 }
+// v3.3: 만남 카드 두 번째 조건 — 본문 듣기(0.82x) 또는 천천히(0.62x) 끝까지 듣기
+function meetListenDone(step, st){
+  if(st && st.listened) return true;
+  return !!(step && step.char && progState.metListened && progState.metListened[step.char]);
+}
+// v3.3: 만남 카드는 ① 필순 자동 1회 완료 AND ② 듣기 완료 — 둘 다 끝나야 다음으로
+function meetReady(step, st){ return meetWatched(step, st) && meetListenDone(step, st); }
 var srsState = loadJSON(K_SRS, {v:2, chars:{}, updated:null});
 if(!srsState || typeof srsState !== 'object') srsState = {v:2, chars:{}, updated:null};
 if(!srsState.chars || typeof srsState.chars !== 'object') srsState.chars = {};
@@ -512,12 +521,13 @@ function stopSession(){
 function renderHome(){
   var d = nextDay();
   var cnt = stampedCount(); var st = streak(); var rv = srsCount(); var xp = progState.xp || 0;
+  var eyesInfo = eyesSeenInfo(); var eyesN = eyesInfo.pool.length;
   var kicker, title, sub, btnAct, btnData, btnText;
   if(d){
     var dd = dayData(d); var s = stationOfDay(d);
     kicker = s.no + ' ' + s.name + ' · Day ' + d;
     title = dd.title;
-    sub = '필순 자동재생 → 5회 따라 쓰기 → 눈 반복 게임 · 10~15분 컷';
+    sub = (d >= 2 ? '어제 배운 한자 가볍게 복습 → ' : '') + '필순 자동재생 → 5회 따라 쓰기 → 눈 반복 게임 · 10~15분 컷';
     btnAct = 'home:start'; btnData = ' data-day="' + d + '"';
     btnText = 'Day ' + d + ' 시작하기 ▶';
   } else {
@@ -550,13 +560,17 @@ function renderHome(){
         '<span class="f-ico">✍️</span>' +
         '<span class="f-txt"><b>필순 도감</b><small>' + DICT_LIST.length + '자 · 보고 따라 쓰기</small></span>' +
       '</button>' +
+      '<button class="feat-btn feat-eyes' + (eyesN ? '' : ' empty') + '" data-act="home:eyesReview">' +
+        '<span class="f-ico">🗓️</span>' +
+        '<span class="f-txt"><b>눈으로 전체 복습</b><small>' + (eyesN ? '배운 한자 ' + eyesN + '자 · 쓰기 없이 카드 누르기' : '0자 · Day 1을 먼저 시작해요') + '</small></span>' +
+      '</button>' +
     '</div>' +
     '<div class="quick-grid">' +
       '<button class="quick-btn" data-act="nav:stamp"><span class="q-ico">🎫</span><span class="q-t">40일 도장판</span><span class="q-s" id="quickStampSub">' + cnt + '/40</span></button>' +
       '<button class="quick-btn" data-act="nav:map"><span class="q-ico">🚇</span><span class="q-t">전체 노선도</span><span class="q-s">4개 역 · 40일</span></button>' +
       '<button class="quick-btn" data-act="nav:perf"><span class="q-ico">📝</span><span class="q-t">수행평가 연습</span><span class="q-s">성찰 일지 · 형성평가</span></button>' +
     '</div>' +
-    '<div class="home-tip">하루에 한 Day, 10~15분이면 충분해요.<br>한 글자 = 만남 카드(필순 자동재생) → 5번 따라 쓰기 → 눈 반복 게임!<br>틀려도 괜찮아요 — 조금 뒤에 다시 만나서 맞혀 보면 돼요.</div>';
+    '<div class="home-tip">하루에 한 Day, 10~15분이면 충분해요.<br>매일: 어제 배운 한자 가볍게 복습 → 만남 카드(필순·듣기) → 5번 따라 쓰기 → 눈 반복 게임!<br>5일마다: 🗓️ 주간 복습으로 지금까지 배운 한자를 카드 누르기로 훑어요.<br>틀려도 괜찮아요 — 조금 뒤에 다시 만나서 맞혀 보면 돼요.</div>';
 }
 
 /* ---------- DICT (필순 도감) ---------- */
@@ -671,12 +685,15 @@ function startSheetAnim(){
   if(!HAS_HZ){ setSheetMsg('이 브라우저에서는 필순 애니메이션을 쓸 수 없어요.', ''); return; }
   var w = HanziWriter.create(el, s.char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#CFDAF0', strokeColor:'#1F3A68', strokeFadeDuration:180, strokeAnimationSpeed:speedVal});
   s.writer = w;
+  // v3.3: 필순 도감 시트 애니메이션에도 획순 번호 배지 (그리는 획 주황 → 다 그린 획 연하게 → 끝나면 전체 초록)
+  snumInit('sheet', s.char, size, w, 1, 10, 'anim');
   var i = 0;
   try{ w.hideCharacter({duration:0}); }catch(e){}
   function nextStroke(){
     if(!sheetS || sheetS.token !== token) return;
     if(i >= n){
       s.done = true;
+      snumUpdate('sheet', n);
       updateSheetCount('✓ ' + n + ' / ' + n + '획');
       setSheetMsg('필순 완성! 이제 ‘✍️ 따라 쓰기’로 써 볼까요?', 'ok');
       var st2 = $('sheetStage'); if(st2) st2.classList.add('done');
@@ -685,8 +702,9 @@ function startSheetAnim(){
       return;
     }
     updateSheetCount((i + 1) + ' / ' + n + '획');
+    snumUpdate('sheet', i);
     try{
-      w.animateStroke(i, {onComplete: function(){ i++; if(!sheetS || sheetS.token !== token) return; sheetAddTimer(nextStroke, gap); }});
+      w.animateStroke(i, {onComplete: function(){ i++; if(!sheetS || sheetS.token !== token) return; snumUpdate('sheet', i); sheetAddTimer(nextStroke, gap); }});
     }catch(e){ }
   }
   sheetAddTimer(nextStroke, 40);
@@ -849,6 +867,7 @@ function renderMap(){
   });
   html += '</div>' +
     '<div style="margin-top:16px">' +
+      '<button class="btn warm big" data-act="map:eyesReview" style="margin-bottom:10px">🗓️ 눈으로 전체 복습' + (eyesSeenInfo().pool.length ? ' · 배운 한자 ' + eyesSeenInfo().pool.length + '자' : '') + '</button>' +
       '<button class="btn primary big" data-act="map:subq">🚇 수도권 지하철 퀴즈 풀기</button>' +
       '<div class="home-tip">막카 노선도(2026-12-23)·공식 노선색으로 검증한 수도권 전철 데이터만 사용해요. (2026-12-24 기준)</div>' +
     '</div>';
@@ -893,7 +912,11 @@ function cloneMap(m){ var o = {}; for(var k in m){ if(m.hasOwnProperty(k)) o[k] 
 var PHASE_INFO = {
   1: {num:'1단계', title:'눈도장 찍기', sub:'👀 먼저 배워요', cls:'p1'},
   2: {num:'2단계', title:'눈으로 반복 익히기', sub:'🎮 반복해서 눈에 익혀요', cls:'p2'},
-  3: {num:'3단계', title:'손으로 따라 쓰기', sub:'✍️ 5회 써 봐요', cls:'p3'}
+  3: {num:'3단계', title:'손으로 따라 쓰기', sub:'✍️ 5회 써 봐요', cls:'p3'},
+  // v3.3: 쓰기 없는 가벼운 눈 복습 단계
+  warmup: {num:'🌅', title:'어제 배운 한자 가볍게 보기', sub:'쓰기 없이 카드 누르기', cls:'pw'},
+  weekly: {num:'🗓️', title:'주간 복습 · 지금까지 배운 한자', sub:'쓰기 없이 카드 누르기', cls:'pwk'},
+  eyes: {num:'🗓️', title:'눈으로 전체 복습', sub:'쓰기 없이 카드 누르기', cls:'pe'}
 };
 var PRINCIPLE_TERMS = ['상형', '지사', '회의', '형성'];
 var STRUCT_TERMS = ['병렬', '수식', '주술', '술목', '술보'];
@@ -1117,6 +1140,122 @@ function splitChunks(list, firstChunkSize){
 // v3.1: 한 글자 패키지(만남 → 5회 따라 쓰기)는 필순 데이터가 있는 모든 새 글자가 대상 (획수 제한 없음)
 function traceEligible(c){ return !!HZ[c] && strokeCount(c) >= 1; }
 
+/* ---------- v3.3: 쓰기 없는 가벼운 눈 복습 (전날 워밍업 · 5일마다 주간 전체 복습 · 눈으로 전체 복습) ---------- */
+function seededShuffle(arr, seed){
+  var a = arr.slice();
+  var s = (seed || 1) % 2147483647; if(s <= 0) s += 2147483646;
+  function rnd(){ s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }
+  for(var i=a.length-1;i>0;i--){ var j = Math.floor(rnd()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; }
+  return a;
+}
+function pickSpread(arr, k){
+  if(k <= 0 || !arr.length) return [];
+  if(arr.length <= k) return arr.slice();
+  if(k === 1) return [arr[0]];
+  var out = [], used = {};
+  for(var i=0;i<k;i++){
+    var idx = Math.round(i * (arr.length - 1) / (k - 1));
+    var g = 0;
+    while(used[idx] && g < arr.length){ idx = (idx + 1) % arr.length; g++; }
+    used[idx] = 1; out.push(arr[idx]);
+  }
+  return out;
+}
+// Day 의 세션에서 실제로 만남 카드(meet)로 가르치는 한자(교과서 219자 안) — buildDayQueue 와 같은 순서
+function dayMeetChars(day){
+  var d = DATA.days[day-1]; if(!d) return [];
+  ensureSeen();
+  var prevSeen = cloneMap(SEEN_THROUGH[Math.max(0, day-1)].hanja);
+  var out = [], inOut = {};
+  function add(c){ if(prevSeen[c] || inOut[c]) return; if(!CHAR_INDEX[c]){ prevSeen[c] = 1; return; } inOut[c] = 1; out.push(c); }
+  var hasHanja = false;
+  d.items.forEach(function(it){ if(it.k === 'hanja'){ hasHanja = true; add(it.c); } });
+  d.items.forEach(function(it){ if(it.k === 'word' || it.k === 'idiom') String(it.w).split('').forEach(add); });
+  if(!hasHanja){
+    // 새 한자가 없는 날(Day 10·27·40): buildDayQueue 와 똑같이 이 역의 핵심 글자 2자로 만남 패키지
+    var coreBefore = coreSeenBefore(day);
+    var picks = [];
+    (DICT_BY_STATION[d.station] || []).forEach(function(c){
+      if(picks.length >= 2) return;
+      if(!coreBefore[c] || !traceEligible(c)) return;
+      if(picks.indexOf(c) >= 0) return;
+      picks.push(c);
+    });
+    picks.forEach(function(c){ if(CHAR_INDEX[c] && !inOut[c]){ inOut[c] = 1; out.push(c); } });
+  }
+  return out;
+}
+var EYES_WEEKLY_EVERY = 5;
+function isWeeklyReviewDay(day){ return day >= EYES_WEEKLY_EVERY && day % EYES_WEEKLY_EVERY === 0; }
+function eyesPoolFromHanja(hanjaMap){
+  var out = [];
+  Object.keys(hanjaMap || {}).forEach(function(c){ if(CHAR_INDEX[c]) out.push(c); });
+  out.sort(function(a, b){
+    var la = String(CHAR_INDEX[a].lesson || ''), lb = String(CHAR_INDEX[b].lesson || '');
+    return la < lb ? -1 : (la > lb ? 1 : 0);
+  });
+  return out;
+}
+// 가벼운 탭 퀴즈(한자 ↔ 훈·음) + 짝맞추기 1회 — 쓰기 없음, 보기·문제 전부 seen 안의 글자만
+function buildEyesQuizSteps(pool, seen, phase, reviewKind, seed, opts){
+  opts = opts || {};
+  var steps = [];
+  if(!pool.length) return steps;
+  var maxQ = opts.maxQuiz || 12;
+  var qN = Math.min(maxQ, pool.length);
+  var picked = opts.spread ? pickSpread(pool, qN) : seededShuffle(pool, seed).slice(0, qN);
+  picked.forEach(function(c, i){
+    var info = CHAR_INDEX[c];
+    steps.push(mkHanjaQuizStep(info.lesson, c, i % 2 === 0 ? 'a' : 'b', phase, seen, {reviewKind:reviewKind, reviewIdx:i + 1, reviewTotal:qN}));
+  });
+  // 짝맞추기 1회 (한자 ↔ 훈) — 같은 훈이 겹치지 않게 최대 4쌍
+  if(!opts.noMatch && picked.length >= 2){
+    var want = Math.min(4, picked.length);
+    var pairChars = [], usedHun = {};
+    seededShuffle(picked, seed + 101).forEach(function(c){
+      if(pairChars.length >= want) return;
+      var h = CHAR_INDEX[c]; if(!h || !h.hun) return;
+      if(usedHun[h.hun]) return;
+      usedHun[h.hun] = 1; pairChars.push(c);
+    });
+    if(pairChars.length >= 2){
+      var pairs = pairChars.map(function(c){ return [c, CHAR_INDEX[c].hun]; });
+      steps.push(mkStep('match', {kind:'hanja_hun', title:'한자 ↔ 뜻 짝 맞추기', pairs:pairs, phase:phase, reviewKind:reviewKind, matchPairs:pairs.length}));
+    }
+  }
+  return steps;
+}
+// Day N 세션 맨 앞: ① 전날 워밍업(최대 4자, 주간 복습 날은 3자) ② 5일마다 주간 전체 복습(10~12문항 + 짝맞추기 1회)
+function buildDayReviewPrefix(day, seen, beforeHanja){
+  var steps = [];
+  if(day >= 2){
+    var yAll = dayMeetChars(day - 1).filter(function(c){ return !!CHAR_INDEX[c] && !!beforeHanja[c]; });
+    var yPick = pickSpread(yAll, isWeeklyReviewDay(day) ? 3 : 4);
+    yPick.forEach(function(c, i){
+      var info = CHAR_INDEX[c];
+      steps.push(mkHanjaQuizStep(info.lesson, c, i % 2 === 0 ? 'a' : 'b', 'warmup', seen, {reviewKind:'warmup', reviewIdx:i + 1, reviewTotal:yPick.length, reviewDay:day - 1}));
+    });
+  }
+  if(isWeeklyReviewDay(day)){
+    var pool = eyesPoolFromHanja(beforeHanja);
+    var weekSteps = buildEyesQuizSteps(pool, seen, 'weekly', 'weekly', day * 7919 + 13, {maxQuiz: pool.length >= 60 ? 12 : 10, spread: true});
+    weekSteps.forEach(function(s){ steps.push(s); });
+  }
+  return steps;
+}
+function buildEyesReviewQueue(pool, hanjaMap, seed){
+  var seen = {hanja: cloneMap(hanjaMap), words:{}, idioms:{}, covered:{}};
+  return buildEyesQuizSteps(pool, seen, 'eyes', 'eyes', seed, {maxQuiz: 12});
+}
+function eyesSeenInfo(){
+  ensureSeen();
+  var nd = nextDay();
+  var upto = nd ? (nd - 1) : DATA.days.length;
+  var s = SEEN_THROUGH[Math.max(0, Math.min(upto, DATA.days.length))];
+  var pool = eyesPoolFromHanja(s.hanja);
+  return {pool: pool, hanja: s.hanja, upto: upto};
+}
+
 /* ---------- v3: Day 세션 = ① 눈도장 찍기 → ② 눈으로 반복 → ③ 손으로 쓰기 ---------- */
 function buildDayQueue(day){
   var d = DATA.days[day-1];
@@ -1131,6 +1270,9 @@ function buildDayQueue(day){
 
   var steps = [];
   var allHanja = d.items.filter(function(it){ return it.k === 'hanja'; });
+
+  /* ===== v3.3: 가벼운 눈 복습 (쓰기 없음!) — Day 맨 앞: ① 전날 워밍업 ② 5일마다 주간 전체 복습 ===== */
+  buildDayReviewPrefix(day, seen, before.hanja).forEach(function(s){ steps.push(s); });
 
   /* ===== 1단계 prelude: 개념·단원 정리·놀자 (읽기 카드) ===== */
   d.items.forEach(function(it){
@@ -1332,6 +1474,18 @@ function startReviewSession(){
   setView('session');
   renderStep(false);
 }
+/* v3.3: 홈·노선도의 원탭 ‘🗓️ 눈으로 전체 복습’ — 쓰기 없이 배운 전체 한자를 탭 퀴즈로 훑는다 */
+function startEyesReviewSession(){
+  var info = eyesSeenInfo();
+  if(!info.pool.length){ toast('아직 배운 한자가 없어요. Day 1을 먼저 시작해 볼까요?'); return; }
+  var seed = (Date.now() % 2147483647) || 7;
+  stopSession();
+  sess = makeSess('eyes', null, buildEyesReviewQueue(info.pool, info.hanja, seed), '눈으로 전체 복습 · ' + info.pool.length + '자', '🗓️', '#19A974');
+  sess.eyesCount = info.pool.length;
+  perfS = null; subS = null;
+  setView('session');
+  renderStep(false);
+}
 
 /* ---------- XP / combo ---------- */
 function addXP(n, animate){
@@ -1364,8 +1518,10 @@ function progressPct(){
 function phaseBadge(step){
   if(!step || !step.phase) return '';
   var p = PHASE_INFO[step.phase]; if(!p) return '';
+  var sub = p.sub;
+  if(step.reviewKind && step.reviewTotal) sub = (step.reviewIdx || 1) + '/' + step.reviewTotal + (step.reviewKind === 'weekly' || step.reviewKind === 'eyes' ? '' : ' · ' + p.sub);
   return '<div class="phase-badge ' + p.cls + '" id="phaseBadge" data-phase="' + step.phase + '">' +
-    '<span class="ph-num">' + p.num + '</span><span class="ph-title">' + esc(p.title) + '</span><span class="ph-sub">' + p.sub + '</span></div>';
+    '<span class="ph-num">' + p.num + '</span><span class="ph-title">' + esc(p.title) + '</span><span class="ph-sub">' + esc(sub) + '</span></div>';
 }
 function gameHeader(){
   var pct = progressPct();
@@ -1496,11 +1652,18 @@ function cardLabel(step, st){
   switch(step.type){
     case 'concept': return sname + '개념';
     case 'meet': return '👀 만남 카드' + (step.preMeet ? ' · 새 글자' : '') + (step.review ? ' · 복습' : ' · ' + sname.replace(' · ', ''));
-    case 'hanjaQuiz': return '🎯 한자 퀴즈' + (step.retry ? ' · 다시 만난 문제' : '');
+    case 'hanjaQuiz':
+      if(step.reviewKind === 'warmup') return '🌅 어제 배운 한자 가볍게 보기 · ' + (step.reviewIdx || 1) + '/' + (step.reviewTotal || 1);
+      if(step.reviewKind === 'weekly') return '🗓️ 주간 복습 · 지금까지 배운 한자 · ' + (step.reviewIdx || 1) + '/' + (step.reviewTotal || 1);
+      if(step.reviewKind === 'eyes') return '🗓️ 눈으로 전체 복습 · ' + (step.reviewIdx || 1) + '/' + (step.reviewTotal || 1);
+      return '🎯 한자 퀴즈' + (step.retry ? ' · 다시 만난 문제' : '');
     case 'textbookQuiz': return '확인 퀴즈 ' + (step.qi + 1) + ' / ' + step.qtotal;
     case 'block': return '🧱 한자 블록 조립 · ' + (step.kind === 'idiom' ? '성어' : '단어');
     case 'trace': return '✍️ 필순 따라 쓰기 · 5회 챌린지';
-    case 'match': return '🧩 ' + step.title;
+    case 'match':
+      if(step.reviewKind === 'weekly') return '🗓️ 주간 복습 · ' + step.title;
+      if(step.reviewKind === 'eyes') return '🗓️ 눈으로 전체 복습 · ' + step.title;
+      return '🧩 ' + step.title;
     case 'wordIntro': return step.kind === 'idiom' ? '📖 성어 미리 보기' : '🧱 새 단어 미리 보기';
     case 'idiomMean': return '📖 성어 · 겉뜻과 속뜻';
     case 'idiomStory': return '📜 성어 이야기 · 유래';
@@ -1584,7 +1747,7 @@ function htmlConcept(step){
     '<p class="concept-explain" id="speakMain">' + tokHtml(c.explain, 'main') + '</p>' +
     (c.example ? '<div class="example-box"><div class="ex-tag">보기</div><div class="ex-ko" id="speakSub">' + tokHtml(c.example, 'sub main') + '</div></div>' : '') +
     soundRow(!!c.example, '예시 듣기') +
-    readCheer(st) +
+    readCheer(step, st) +
     '</div>';
 }
 
@@ -1593,6 +1756,7 @@ function htmlMeet(step){
   var h = findHanja(l, step.char);
   var n = strokeCount(step.char);
   var hasStroke = !!(HZ[step.char] && HAS_HZ && n > 0);
+  var st = ensureSt(step);
   SAY = {main: joinSpeech([h.hun + ' ' + h.eum, h.note || '']), sub: ''};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
@@ -1603,6 +1767,7 @@ function htmlMeet(step){
       '</div>' +
     '</div>' +
     '<div class="stroke-stage meet-stage" id="meetStage"><div class="tian"></div><div class="writer-box" id="meetWriter"></div>' +
+      '<svg class="stroke-nums" id="meetNums" aria-hidden="true"></svg>' +
       '<div class="stroke-count" id="meetCount">' + (hasStroke ? '0 / ' + n + '획' : '글자') + '</div><div class="sparkles" id="meetSparkles"></div></div>' +
     '<div class="meet-bar">' +
       '<span class="meet-hint" id="meetHint">필순이 저절로 그려져요</span>' +
@@ -1611,6 +1776,7 @@ function htmlMeet(step){
     (h.note ? '<div class="note-box" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
     soundRow(false) +
+    readCheer(step, st) +
     '</div>';
 }
 
@@ -1893,12 +2059,13 @@ function snumRelax(anchors, radii, size, s){
 }
 function snumGetLayout(char, size, w, padding){
   padding = (padding == null) ? 10 : padding;
-  var key = char + '@' + Math.round(size);
-  if(SNUM_CACHE[key]) return SNUM_CACHE[key];
   var data = HZ[char];
   if(!data || !data.medians || !data.medians.length) return null;
   var ms = data.medians, n = ms.length;
   var pos = snumTransform(w, size, padding);
+  // v3.3: 글자 칸 크기뿐 아니라 실제 변환(여백·scale)까지 캐시 키에 넣어 만남 카드(padding 12)와 따라쓰기(padding 10)가 섞이지 않게
+  var key = char + '@' + Math.round(size) + '@' + Math.round(pos.xOffset * 10) + '@' + Math.round(pos.scale * 1000) + '@' + Math.round(pos.height * 10);
+  if(SNUM_CACHE[key]) return SNUM_CACHE[key];
   var s = snumScale(size);
   var base = snumRadius(n, size), layoutR = base + 1.1*s;
   var radii = [], anchors = [], starts = [];
@@ -1921,7 +2088,11 @@ function snumGetLayout(char, size, w, padding){
   SNUM_CACHE[key] = L2;
   return L2;
 }
-function snumIds(which){ return which === 'sheet' ? {svg:'sheetNums', stage:'sheetStage'} : {svg:'traceNums', stage:'traceStage'}; }
+function snumIds(which){
+  if(which === 'sheet') return {svg:'sheetNums', stage:'sheetStage'};
+  if(which === 'meet') return {svg:'meetNums', stage:'meetStage'};
+  return {svg:'traceNums', stage:'traceStage'};
+}
 function snumClearFlash(stage){
   if(stage && stage._snum && stage._snum.flashTimer){ clearTimeout(stage._snum.flashTimer); stage._snum.flashTimer = null; }
 }
@@ -1962,19 +2133,26 @@ function snumSet(svg, L, k, mode, flashIdx){
   var gs = svg.querySelectorAll('g.snum');
   for(var i=0;i<gs.length;i++){
     var g = gs[i], idx = parseInt(g.getAttribute('data-i'), 10);
-    var vis = false, cur = false;
-    if(flashIdx != null && idx === flashIdx){ vis = true; cur = true; }
+    var vis = false, cur = false, past = false, done = false;
+    if(mode === 'anim'){
+      // v3.3: 필순 애니메이션 모드 — 번호는 처음부터 모두 보이고, 그려지는 획=주황, 이미 그린 획=연하게, 끝나면 전체 초록
+      vis = true;
+      if(k >= L.n){ done = true; }
+      else if(flashIdx != null && idx === flashIdx){ cur = true; }
+      else if(flashIdx == null){ cur = (idx === k); past = (idx < k); }
+    }
+    if(flashIdx != null && idx === flashIdx && mode !== 'anim'){ vis = true; cur = true; }
     else if(mode === 'all'){ if(idx >= k){ vis = true; cur = (idx === k); } }
     else if(mode === 'single'){ if(idx === k){ vis = true; cur = true; } }
-    g.setAttribute('class', 'snum' + (vis ? ' show' : ' hide') + (cur ? ' cur' : ''));
+    g.setAttribute('class', 'snum' + (vis ? ' show' : ' hide') + (cur ? ' cur' : '') + (past ? ' past' : '') + (done ? ' done' : ''));
   }
 }
-function snumInit(which, char, size, w, rep, padding){
+function snumInit(which, char, size, w, rep, padding, modeOverride){
   var ids = snumIds(which), stage = $(ids.stage), svg = $(ids.svg);
   if(!stage || !svg) return;
   snumClearFlash(stage);
   var L = snumGetLayout(char, size, w, padding);
-  var mode = rep <= 2 ? 'all' : (rep <= 4 ? 'single' : 'none');
+  var mode = modeOverride || (rep <= 2 ? 'all' : (rep <= 4 ? 'single' : 'none'));
   stage._snum = {layout:L, k:0, mode:mode, flashTimer:null};
   snumBuildSvg(svg, L);
   snumSet(svg, L, 0, mode, null);
@@ -2149,7 +2327,7 @@ function htmlIdiomStory(step){
     '<div class="story-box" id="speakMain">' + tokHtml(v.origin, 'main') + '</div>' +
     '<div class="example-box"><div class="ex-tag">예문</div><div class="ex-ko" id="speakSub">' + tokHtml(v.example, 'sub') + '</div><div class="src">앱에서 새로 쓴 예시 문장이에요 (교과서 예문 아님)</div></div>' +
     soundRow(true, '예문 듣기') +
-    readCheer(st) +
+    readCheer(step, st) +
     '</div>';
 }
 function htmlReview(step){
@@ -2161,7 +2339,7 @@ function htmlReview(step){
     '<h2 class="card-title">' + esc(u.review.title) + '</h2>' +
     '<div class="story-box" id="speakMain">' + tokHtml(r, 'main') + '</div>' +
     soundRow(false) +
-    readCheer(st) +
+    readCheer(step, st) +
     '</div>';
 }
 function htmlCheck(step){
@@ -2187,7 +2365,7 @@ function htmlPlay(step){
     '<div class="play-list"><b>해 볼 것</b><ol style="margin:4px 0 0;padding-left:18px">' + p.how_to.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ol></div>' +
     (p.evaluation && p.evaluation.length ? '<div class="note-box"><b>이렇게 하면 좋아요</b><ul style="margin:4px 0 0;padding-left:18px">' + p.evaluation.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' : '') +
     soundRow(false) +
-    readCheer(st) +
+    readCheer(step, st) +
     '</div>';
 }
 
@@ -2239,14 +2417,15 @@ function initMeetAnim(step){
   function unlock(){
     markMeetWatched(step);
     if(replayEl) replayEl.disabled = false;
-    if(hintEl) hintEl.textContent = '필순 완성! 이제 ‘' + h.hun + ' ' + h.eum + '’' + objParticleFor(h.hun + ' ' + h.eum) + ' 기억해요';
+    refreshReadGateUI(step);
     updateBar();
   }
   if(!HZ[char] || !HAS_HZ || !n){
     fallbackText();
     if(countEl) countEl.textContent = '필순 자료 없음';
-    if(hintEl) hintEl.textContent = '이 글자는 필순 애니메이션 없이 뜻으로 배워요';
     markMeetWatched(step);
+    refreshReadGateUI(step);
+    if(hintEl && !hintEl.textContent) hintEl.textContent = '이 글자는 필순 애니메이션 없이 뜻으로 배워요';
     updateBar();
     return;
   }
@@ -2258,12 +2437,14 @@ function initMeetAnim(step){
     w = HanziWriter.create(el, char, {charDataLoader:hzLoader, width:size, height:size, padding:12, showOutline:true, showCharacter:false, outlineColor:'#CFDAF0', strokeColor:'#1F3A68', strokeFadeDuration:180, strokeAnimationSpeed:speed});
   }catch(e){
     fallbackText();
-    if(hintEl) hintEl.textContent = '필순 애니메이션을 틀 수 없어요';
     markMeetWatched(step);
+    if(hintEl) hintEl.textContent = '필순 애니메이션을 틀 수 없어요';
     updateBar();
     return;
   }
   curRef.meetWriter = w;
+  // v3.3: 만남 카드 큰 필순 애니메이션에도 획순 번호 배지 (그리는 획 주황 → 이미 그린 획 연하게 → 끝나면 전체 초록)
+  snumInit('meet', char, size, w, 1, 12, 'anim');
   var i = 0;
   if(replayEl) replayEl.disabled = true;
   if(stage) stage.classList.remove('done');
@@ -2276,6 +2457,7 @@ function initMeetAnim(step){
     if(!alive()) return;
     if(stage) stage.classList.add('done');
     if(countEl) countEl.textContent = '✓ ' + n + ' / ' + n + '획';
+    snumUpdate('meet', n);
     showSparkles('meetSparkles');
     sfxDone();
     unlock();
@@ -2284,8 +2466,9 @@ function initMeetAnim(step){
     if(!alive()) return;
     if(i >= n){ completeAnim(); return; }
     if(countEl) countEl.textContent = (i + 1) + ' / ' + n + '획';
+    snumUpdate('meet', i);
     try{
-      w.animateStroke(i, {onComplete: function(){ if(!alive()) return; i++; curTimer(nextStroke, gap); }});
+      w.animateStroke(i, {onComplete: function(){ if(!alive()) return; i++; snumUpdate('meet', i); curTimer(nextStroke, gap); }});
     }catch(e){ i++; curTimer(nextStroke, 30); }
   }
   curTimer(nextStroke, 60);
@@ -2294,6 +2477,7 @@ function initMeetAnim(step){
     if(!alive() || st.meetDone) return;
     if(stage) stage.classList.add('done');
     if(countEl) countEl.textContent = '✓ ' + n + ' / ' + n + '획';
+    snumUpdate('meet', n);
     unlock();
   }, n * 2200 + 5000);
 }
@@ -2410,20 +2594,48 @@ function finishTraceStep(step){
 }
 
 /* ---------- 읽기(듣기) 게이트 — 문장을 읽어서 익히는 카드 ---------- */
-// 개념·성어 이야기·단원 정리·놀자: 듣기(1.0x→0.82x / 천천히 0.7x→0.62x)를 끝까지 들어야 '알겠어요 ▶' 활성화
+// 개념·성어 이야기·단원 정리·놀자: 듣기(0.82x / 천천히 0.62x)를 끝까지 들어야 '알겠어요 ▶' 활성화
+// v3.3: 만남 카드(meet)도 듣기(0.82x/0.62x) 완료 + 필순 자동 1회 완료 둘 다 필요
 function isReadGateStep(step){
   if(!step) return false;
-  return step.type === 'concept' || step.type === 'idiomStory' || step.type === 'review' || step.type === 'play';
+  return step.type === 'concept' || step.type === 'idiomStory' || step.type === 'review' || step.type === 'play' || step.type === 'meet';
 }
-function readCheer(st){
-  return '<div class="read-cheer' + (st && st.listened ? '' : ' hidden') + '" id="readCheer">잘 듣고 따라 읽었어요! 👏</div>';
+function readCheerShown(step, st){
+  if(step && step.type === 'meet') return meetReady(step, st);
+  return !!(st && st.listened);
+}
+function readCheerText(step){
+  return (step && step.type === 'meet') ? '필순도 보고 듣기도 끝! 잘했어요 👏' : '잘 듣고 따라 읽었어요! 👏';
+}
+function readCheer(step, st){
+  return '<div class="read-cheer' + (readCheerShown(step, st) ? '' : ' hidden') + '" id="readCheer">' + readCheerText(step) + '</div>';
+}
+function refreshReadGateUI(step){
+  if(!step) return;
+  var st = ensureSt(step);
+  var rc = $('readCheer');
+  if(rc){ rc.classList.toggle('hidden', !readCheerShown(step, st)); rc.textContent = readCheerText(step); }
+  if(step.type === 'meet'){
+    var hint = $('meetHint'), h = findHanja(DATA.lessons[step.l], step.char);
+    if(hint){
+      var a = meetWatched(step, st), l = meetListenDone(step, st);
+      if(a && l) hint.textContent = '필순 완성! 이제 ‘' + h.hun + ' ' + h.eum + '’' + objParticleFor(h.hun + ' ' + h.eum) + ' 기억해요';
+      else if(a && !l) hint.textContent = '필순 완성! 이제 🔊 듣기를 끝까지 들어 봐요';
+      else if(!a && l) hint.textContent = '듣기 완성! 이제 👀 필순을 끝까지 봐요';
+    }
+  }
 }
 function markListened(step){
   if(!step) return;
   var st = ensureSt(step);
   st.listened = true;
+  // v3.3: 만남 카드 듣기 완료도 기기에 저장 — 한 번 완료한 글자는 재방문해도 유지
+  if(step.type === 'meet' && step.char){
+    if(!progState.metListened) progState.metListened = {};
+    if(!progState.metListened[step.char]){ progState.metListened[step.char] = 1; saveProg(); }
+  }
   if(curView === 'session' && sess && sess.cur && sess.cur.step === step){
-    var rc = $('readCheer'); if(rc) rc.classList.remove('hidden');
+    refreshReadGateUI(step);
     updateBar();
   }
 }
@@ -2433,7 +2645,7 @@ function canAdvance(step){
   var st = ensureSt(step);
   switch(step.type){
     case 'concept': case 'idiomStory': case 'review': case 'play': return !!st.listened;
-    case 'meet': return meetWatched(step, st);
+    case 'meet': return meetReady(step, st);
     case 'idiomMean': case 'wordIntro': case 'primer': return true;
     case 'check': case 'lcheck': return !!st.revealed;
     case 'hanjaQuiz': case 'textbookQuiz': return !!st.solved;
@@ -2445,7 +2657,7 @@ function canAdvance(step){
 }
 function updateBar(){
   var bar = $('gbar'); if(!bar) return;
-  if(curView !== 'session' || !sess || sess.finished || !sess.cur){ bar.innerHTML = ''; document.body.classList.remove('in-session'); return; }
+  if(curView !== 'session' || !sess || sess.finished || !sess.cur){ bar.innerHTML = ''; bar.classList.remove('has-cheer'); document.body.classList.remove('in-session'); return; }
   document.body.classList.add('in-session');
   var step = sess.cur.step; var st = ensureSt(step);
   var can = canAdvance(step);
@@ -2454,7 +2666,15 @@ function updateBar(){
   var gate = isReadGateStep(step);
   switch(step.type){
     case 'concept': case 'idiomStory': case 'review': case 'play': label = can ? '알겠어요 ▶' : '🔊 먼저 듣기를 눌러 끝까지 읽어 보세요'; break;
-    case 'meet': label = can ? '알겠어요 ▶' : '👀 필순을 끝까지 보면 넘어가요'; break;
+    case 'meet': {
+      // v3.3: ① 필순 자동 1회 완료 AND ② 듣기(0.82x/0.62x) 완료 — 남은 조건에 맞춰 안내
+      var ma = meetWatched(step, st), ml = meetListenDone(step, st);
+      if(ma && ml) label = '알겠어요 ▶';
+      else if(!ma && !ml) label = '👀 필순 보고 🔊 듣기도 들어요';
+      else if(!ma) label = '👀 필순을 끝까지 보면 열려요';
+      else label = '🔊 듣기 버튼을 끝까지 들어 보세요';
+      break;
+    }
     case 'idiomMean': case 'wordIntro': case 'primer': label = '알겠어요 ▶'; break;
     case 'check': case 'lcheck': label = can ? '다음 ▶' : '정답을 본 다음에 다음으로'; break;
     case 'hanjaQuiz': case 'textbookQuiz': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '보기를 골라 봐요'; break;
@@ -2465,7 +2685,14 @@ function updateBar(){
   // v3.1: 듣기 게이트 + 만남 카드 필순 게이트 + 따라 쓰기 5회 게이트는 열리면 초록 버튼
   var openable = gate || step.type === 'meet' || step.type === 'trace';
   var cls = 'gbtn primary' + (openable && can ? ' open' : '');
-  bar.innerHTML = '<button class="' + cls + '" data-act="s:next"' + (can ? '' : ' disabled') + '>' + label + '</button>';
+  if(step.type === 'meet' && can){
+    bar.classList.add('has-cheer');
+    bar.innerHTML = '<div class="gbar-meet-cheer" id="gbarMeetCheer">👀 필순 ✓ · 🔊 듣기 ✓ — 이제 기억했어요! 👏</div>' +
+      '<button class="' + cls + '" data-act="s:next">' + label + '</button>';
+  } else {
+    bar.classList.remove('has-cheer');
+    bar.innerHTML = '<button class="' + cls + '" data-act="s:next"' + (can ? '' : ' disabled') + '>' + label + '</button>';
+  }
 }
 
 /* ---------- handlers ---------- */
@@ -2598,7 +2825,7 @@ function sessionExit(){
   if(!sess.finished && sess.idx > 0){
     var msg = sess.mode === 'review'
       ? '복습을 그만 볼까요? 지금까지 맞힌 것은 이번엔 저장되지 않아요.'
-      : 'Day ' + sess.day + ' 학습을 그만 볼까요? 도장은 아직 찍히지 않아요.';
+      : (sess.mode === 'eyes' ? '눈 복습을 그만 볼까요? 도장은 그대로 남아 있어요.' : 'Day ' + sess.day + ' 학습을 그만 볼까요? 도장은 아직 찍히지 않아요.');
     var ok = true;
     try{ ok = window.confirm(msg); }catch(e){ ok = true; }
     if(!ok) return;
@@ -2632,6 +2859,7 @@ function finishSession(){
     saveSrs();
     s.reviewResult = {grad:grad, left:left};
   }
+  // v3.3: 눈으로 전체 복습(eyes)은 쓰기 없이 가벼운 훑기 — 도장·복습함 졸업 없음
   setView('session', {noPush:true});
   renderFinish();
 }
@@ -2690,6 +2918,19 @@ function renderFinish(keepScroll){
           '<button class="btn primary big" data-act="finish:home">🏠 홈으로</button>' +
           '<button class="btn ghost big" data-act="finish:stamp">🎫 40일 도장판 보기</button>' +
           '<button class="btn ghost big" data-act="finish:map">🚇 전체 노선도</button>' +
+        '</div>' +
+      '</div>';
+  } else if(s.mode === 'eyes'){
+    html =
+      '<div class="panel finish-card">' +
+        '<div class="stamp-big">🗓️</div>' +
+        '<h2 class="finish-title">눈으로 전체 복습 완료!</h2>' +
+        '<p class="finish-sub">쓰기 없이 배운 한자 ' + (s.eyesCount || '') + '자 중에서 뽑아 탭 퀴즈와 짝맞추기로 가볍게 훑었어요.</p>' +
+        '<div class="finish-stats"><div class="xp">⭐ XP +' + s.xp + '</div><div>🔥 최고 ' + s.bestCombo + '콤보</div><div>🎯 한 번에 ' + s.firstTry + '개</div></div>' +
+        '<div class="note-box">오늘도 눈으로 한 번 더 익혔어요! 틀린 글자는 홈의 ‘🔁 헷갈린 한자 복습’에 모여요.</div>' +
+        '<div class="finish-btns">' +
+          '<button class="btn primary big" data-act="finish:eyesAgain">🔁 다른 글자로 한 번 더</button>' +
+          '<button class="btn ghost big" data-act="finish:home">🏠 홈으로</button>' +
         '</div>' +
       '</div>';
   } else {
@@ -3023,10 +3264,12 @@ function closeModal(){
 function guideModal(){
   openModal(
     '<h2>🧭 학습 안내</h2>' +
-    '<p><b>여준이 한문 1호선 v3.1</b>은 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요. <b>안 배운 한자는 절대 퀴즈에 나오지 않아요!</b></p>' +
+    '<p><b>여준이 한문 1호선 v3.3</b>은 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요. <b>안 배운 한자는 절대 퀴즈에 나오지 않아요!</b></p>' +
+    '<h3>매일 시작: 🌅 어제 배운 한자 가볍게 보기 (v3.3)</h3>' +
+    '<p>Day 2부터는 세션 맨 앞에서 <b>어제 배운 한자 3~4자</b>를 <b>쓰기 없이</b> 카드 누르기(한자 ↔ 훈·음)로 가볍게 훑고 오늘 진도로 넘어가요. 5일마다(Day 5·10·…·40)는 <b>🗓️ 주간 복습 · 지금까지 배운 한자</b>로 배운 전체에서 뽑은 10~12문항 탭 퀴즈와 짝맞추기 1회를 먼저 해요. 홈·노선도의 <b>🗓️ 눈으로 전체 복습</b> 버튼으로 언제든 쓰기 없이 배운 글자를 훑을 수 있어요.</p>' +
     '<h3>한 글자 패키지로 배워요 (상단 배지로 현재 단계를 보여 줘요)</h3>' +
     '<ol>' +
-      '<li><b>① 만남 카드 · 눈도장 찍기 (👀 먼저 배워요)</b>: 한자를 1글자씩 크게 만나요. <b>큰 칸에서 필순이 저절로 1번 그려져요</b>(끝까지 보면 ‘알겠어요’가 열려요 · ↻ 다시 보기도 있어요). 소리(0.82x·0.62x)·뜻과 이야기·쓰이는 곳도 함께 보고, 이미 본 글자는 다시 만나면 바로 열려요.</li>' +
+      '<li><b>① 만남 카드 · 눈도장 찍기 (👀 먼저 배워요)</b>: 한자를 1글자씩 크게 만나요. <b>큰 칸에서 필순이 저절로 1번 그려지고, 획순 번호(1, 2, 3…)가 함께 보여요</b> — 지금 그리는 획은 주황, 다 그린 획은 연하게, 다 그리면 전체 번호가 초록으로 남아요. 아래 <b>필순 완료 + 듣기(0.82x·0.62x) 완료</b>를 <b>둘 다</b> 해야 ‘알겠어요’가 열려요(↻ 다시 보기도 있어요). 소리·뜻과 이야기·쓰이는 곳도 함께 보고, 이미 다 본 글자는 다시 만나면 바로 열려요.</li>' +
       '<li><b>② 바로 이어서 5회 따라 쓰기 (✍️ 5회 챌린지)</b>: 만남 카드 바로 뒤에 손가락으로 <b>5번</b> 따라 써요. 1~2회차는 진한 가이드선 + 첫 획 힌트, 3~4회차는 연한 가이드선, 5회차는 가이드선 없이 십자선만! 막히면 💡 다음 획 힌트를 누르면 돼요. <b>5/5를 채워야 ‘다음 ▶’이 열려요</b>(건너뛰기 없음).</li>' +
       '<li><b>③ 눈으로 반복 익히기 (🎮 반복해서 눈에 익혀요)</b>: 2~3글자 패키지가 모이면 방금 배운 글자만으로 <b>한자→훈·음</b>, <b>훈·음→한자</b>, <b>짝 맞추기</b>를 반복하고, 배운 글자로 만든 <b>단어·성어</b>는 글자 풀이를 먼저 본 뒤 블록으로 조립해요. 교과서 확인 퀴즈도 이 단계에 나와요(보기까지 전부 배운 것만!).</li>' +
       '<li>틀려도 빨간 X·감점·타이머·하트가 없어요. 2~3문제 뒤에 <b>같은 문제를 다시 만나</b> 맞혀 보면 돼요.</li>' +
@@ -3067,7 +3310,7 @@ function settingsModal(){
     '<button class="btn warm" style="width:100%;margin-top:8px" data-act="restore:apply">복원하기</button>' +
     '<h3>처음부터</h3>' +
     '<button class="btn ghost danger" style="width:100%" data-act="reset:all">전체 초기화 (도장·연습 기록·복습함 모두 지움)</button>' +
-    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v3.1 (한 글자 패키지: 필순 자동재생 → 5회 따라 쓰기 → 눈 반복 · 안 배운 한자 출제 0건 · 2026-12-25)</p>' +
+    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v3.3 (만남 카드 획순 번호 + 필순·듣기 게이트 + 전날/주간 눈 복습 · 2026-12-25)</p>' +
     '<button class="btn primary big close" data-act="modal:close">닫기</button>'
   );
 }
@@ -3107,7 +3350,7 @@ function applyRestore(){
   if(!ok) return;
   stampState = {v:1, stamps: st.stamps || {}};
   saveStamp();
-  if(pg && typeof pg === 'object'){ progState = {v:1, perf: pg.perf || {journal:0, formation:0}, lastDayDone: pg.lastDayDone || null, xp: (typeof pg.xp === 'number' ? pg.xp : 0), metSeen: (pg.metSeen && typeof pg.metSeen === 'object') ? pg.metSeen : {}}; saveProg(); }
+  if(pg && typeof pg === 'object'){ progState = {v:1, perf: pg.perf || {journal:0, formation:0}, lastDayDone: pg.lastDayDone || null, xp: (typeof pg.xp === 'number' ? pg.xp : 0), metSeen: (pg.metSeen && typeof pg.metSeen === 'object') ? pg.metSeen : {}, metListened: (pg.metListened && typeof pg.metListened === 'object') ? pg.metListened : {}}; saveProg(); }
   if(obj.srs && obj.srs.chars && typeof obj.srs.chars === 'object'){ srsState = {v:2, chars: obj.srs.chars, updated: new Date().toISOString()}; saveSrs(); }
   closeModal();
   if(curView === 'home') renderHome();
@@ -3121,7 +3364,7 @@ function resetAll(){
   try{ ok = window.confirm('도장과 연습 기록, 복습함을 모두 지울까요? 되돌릴 수 없어요.'); }catch(e){ ok = true; }
   if(!ok) return;
   stampState = {v:1, stamps:{}};
-  progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}};
+  progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}, metListened:{}};
   srsState = {v:2, chars:{}, updated:null};
   saveStamp(); saveProg(); saveSrs();
   closeModal();
@@ -3157,6 +3400,8 @@ document.addEventListener('click', function(e){
     case 'nav:settings': settingsModal(); break;
     case 'home:start': startDay(parseInt(t.getAttribute('data-day'), 10)); break;
     case 'home:review': startReviewSession(); break;
+    case 'home:eyesReview': startEyesReviewSession(); break;
+    case 'map:eyesReview': startEyesReviewSession(); break;
     case 'dict:open': openStrokeSheet(t.getAttribute('data-char'), 'anim', {list:DICT_LIST}); break;
     case 'map:toggle': { var sid = parseInt(t.getAttribute('data-st'), 10); mapOpen[sid] = !mapOpen[sid]; renderMap(); break; }
     case 'map:day': startDay(parseInt(t.getAttribute('data-day'), 10)); break;
@@ -3191,6 +3436,7 @@ document.addEventListener('click', function(e){
     case 'restq:choice': onRestChoice(parseInt(t.getAttribute('data-i'), 10)); break;
     case 'finish:home': goHome(); break;
     case 'finish:review': { stopSession(); navStack = ['home']; startReviewSession(); break; }
+    case 'finish:eyesAgain': { stopSession(); startEyesReviewSession(); break; }
     case 'finish:stamp': { stopSession(); navStack = ['home']; setView('stamp', {noPush:true}); break; }
     case 'finish:map': { stopSession(); navStack = ['home']; setView('map', {noPush:true}); break; }
     case 'finish:dict': { stopSession(); navStack = ['home']; setView('dict', {noPush:true}); break; }
@@ -3233,13 +3479,16 @@ if('serviceWorker' in navigator && /^https?:/.test(location.protocol) && locatio
 function auditV3All(){
   ensureSeen();
   var res = {
-    version: 'v3.1',
+    version: 'v3.3',
     unseen_distractor_count: 0,
     write_before_meet_count: 0,
     write_before_meet_detail: [],
     meet_without_trace_count: 0,
     meet_without_trace_detail: [],
     high_stroke_meet_detail: [],
+    // v3.3: 쓰기 없는 눈 복습 (전날 워밍업 · 5일마다 주간 전체 복습) 감사
+    review: {warmup_days: [], weekly_days: [], warmup_quiz_total: 0, weekly_quiz_total: 0, weekly_match_total: 0, missing: [], position_violation: [], write_steps: 0, unseen: []},
+    review_violation_count: 0,
     // v3 규칙 '따라쓰기는 눈 인식 퀴즈 뒤'는 v3.1 '한 글자 패키지(만남 → 바로 5회 따라쓰기)'로 대체됨.
     // 아래 legacy 값은 참고용(패키지 순서상 구조적으로 >0)이고 위반 집계(violation_count)에는 넣지 않는다.
     legacy_write_before_recognize_count: 0,
@@ -3262,6 +3511,42 @@ function auditV3All(){
   for(var day = 1; day <= DATA.days.length; day++){
     var d = DATA.days[day-1];
     var q = buildDayQueue(day);
+    var priorSeen = seenBefore(day).hanja;
+    // v3.3: 세션 맨 앞 눈 복습 검사 (전날 워밍업 + 5일마다 주간 전체 복습) — 모두 이전 Day에서 배운 글자만, 쓰기 없음
+    var firstNormalIdx = q.length;
+    for(var ri = 0; ri < q.length; ri++){ if(!q[ri].reviewKind){ firstNormalIdx = ri; break; } }
+    var warmSteps = [], weekSteps = [];
+    q.forEach(function(rs, si){
+      if(!rs.reviewKind) return;
+      if(si >= firstNormalIdx) res.review.position_violation.push({day:day, idx:si, type:rs.type, kind:rs.reviewKind, msg:'복습이 세션 맨 앞이 아님'});
+      if(rs.type === 'trace') res.review.write_steps++;
+      if(rs.reviewKind === 'warmup'){
+        warmSteps.push(rs);
+        if(rs.type === 'hanjaQuiz'){
+          res.review.warmup_quiz_total++;
+          [rs.char].concat(rs.dis || []).forEach(function(ch){ if(!priorSeen[ch]) res.review.unseen.push({day:day, kind:'warmup', where:'warmup:' + rs.char, char:ch}); });
+        }
+      } else if(rs.reviewKind === 'weekly'){
+        weekSteps.push(rs);
+        if(rs.type === 'hanjaQuiz'){
+          res.review.weekly_quiz_total++;
+          [rs.char].concat(rs.dis || []).forEach(function(ch){ if(!priorSeen[ch]) res.review.unseen.push({day:day, kind:'weekly', where:'weekly:' + rs.char, char:ch}); });
+        } else if(rs.type === 'match'){
+          res.review.weekly_match_total++;
+          (rs.pairs || []).forEach(function(p){ if(!priorSeen[p[0]]) res.review.unseen.push({day:day, kind:'weekly', where:'weeklyMatch:' + p[0], char:p[0]}); });
+        }
+      }
+    });
+    if(day >= 2){
+      if(!warmSteps.length) res.review.missing.push({day:day, kind:'warmup', msg:'전날 복습 워밍업 없음'});
+      else res.review.warmup_days.push(day);
+    }
+    if(isWeeklyReviewDay(day)){
+      var wq = weekSteps.filter(function(s){ return s.type === 'hanjaQuiz'; }).length;
+      var wm = weekSteps.filter(function(s){ return s.type === 'match'; }).length;
+      if(wq < 10 || wq > 12 || wm !== 1) res.review.missing.push({day:day, kind:'weekly', wq:wq, wm:wm, msg:'주간 복습 구성(10~12문항+짝맞추기 1회) 아님'});
+      else res.review.weekly_days.push(day);
+    }
     var todayHanja = d.items.filter(function(it){ return it.k === 'hanja'; }).map(function(it){ return it.c; });
     var expo = {};
     todayHanja.forEach(function(c){ expo[c] = {a:0, b:0, match:0}; });
@@ -3398,6 +3683,13 @@ function auditV3All(){
   res.short_option_quiz_count = res.short_option_quiz.length;
   // v3.1 감사 위반 합계 (legacy write_before_recognize는 제외 — 새 패키지 규칙으로 대체됨)
   res.violation_count = res.unseen_distractor_count + res.write_before_meet_count + res.meet_without_trace_count + res.concept_violation_count + res.phase_order_violation_count + res.target_unseen_count + res.exposure_fail_count + res.short_option_quiz_count;
+  res.review.warmup_day_count = res.review.warmup_days.length;
+  res.review.weekly_day_count = res.review.weekly_days.length;
+  res.review.missing_count = res.review.missing.length;
+  res.review.position_violation_count = res.review.position_violation.length;
+  res.review.unseen_count = res.review.unseen.length;
+  res.review_violation_count = res.review.missing_count + res.review.position_violation_count + res.review.write_steps + res.review.unseen_count;
+  res.violation_count += res.review_violation_count;
 
   var dayWordItems = []; var dayIdiomItems = {};
   DATA.days.forEach(function(dd){ dd.items.forEach(function(it){ if(it.k === 'word') dayWordItems.push(it.w); else if(it.k === 'idiom') dayIdiomItems[it.w] = 1; }); });
@@ -3437,13 +3729,16 @@ window.__hanmunTest = {
     if(step.type === 'hanjaQuiz' || step.type === 'textbookQuiz'){ var info = getQuizInfo(step); out.answer = info.answer; out.options = info.options; }
     if(step.type === 'block'){ var v = blockVocab(step); out.word = v.word; out.pool = st.pool ? st.pool.map(function(t){ return t.ch; }) : null; out.placed = st.placed || []; out.hintTile = st.hintTile; }
     if(step.type === 'trace'){ out.char = step.char; out.n = st.n; out.strokes = st.strokes || 0; out.msg = st.msg || ''; out.rep = st.rep || 0; out.writerRep = st.writerRep || 0; out.xpReps = st.xpReps || 0; }
-    if(step.type === 'meet'){ out.meetDone = !!st.meetDone; out.meetWatched = meetWatched(step, st); }
+    if(step.type === 'meet'){ out.meetDone = !!st.meetDone; out.meetWatched = meetWatched(step, st); out.listenDone = meetListenDone(step, st); out.ready = meetReady(step, st); }
     if(step.type === 'match'){ out.pairs = step.pairs; out.matched = st.matched ? Object.keys(st.matched) : []; }
+    if(step.reviewKind) out.reviewKind = step.reviewKind;
     if(step.type === 'meet' || step.type === 'hanjaQuiz' || step.type === 'trace') out.char = out.char || step.char;
     return out;
   },
   startDay: startDay,
   startReviewSession: startReviewSession,
+  startEyesReviewSession: startEyesReviewSession,
+  getEyesInfo: function(){ var i = eyesSeenInfo(); return {pool: i.pool.length, upto: i.upto, sample: i.pool.slice(0, 6)}; },
   openStrokeSheet: openStrokeSheet,
   closeSheet: closeSheet,
   switchSheetMode: switchSheetMode,
@@ -3454,7 +3749,11 @@ window.__hanmunTest = {
     if(!sess || !sess.cur || sess.cur.step.type !== 'meet') return null;
     var step = sess.cur.step, st = ensureSt(step);
     var c = $('meetCount'), r = $('meetReplay'), h = $('meetHint'), b = $('gbar') ? $('gbar').querySelector('button') : null;
-    return {char: step.char, n: strokeCount(step.char), count: c ? c.textContent : null, hint: h ? h.textContent : null, replayDisabled: r ? r.disabled : null, done: !!st.meetDone, watched: meetWatched(step, st), bar: b ? {text:b.textContent, disabled:b.disabled, cls:b.className} : null};
+    var cheer = $('readCheer'); var gcheer = $('gbarMeetCheer');
+    return {char: step.char, n: strokeCount(step.char), count: c ? c.textContent : null, hint: h ? h.textContent : null, replayDisabled: r ? r.disabled : null,
+      done: !!st.meetDone, watched: meetWatched(step, st), listenDone: meetListenDone(step, st), ready: meetReady(step, st),
+      cheer: cheer ? !cheer.classList.contains('hidden') : null, gbarCheer: gcheer ? gcheer.textContent : null,
+      bar: b ? {text:b.textContent, disabled:b.disabled, cls:b.className} : null};
   },
   getTraceInfo: function(){
     if(!sess || !sess.cur || sess.cur.step.type !== 'trace') return null;
@@ -3487,7 +3786,7 @@ window.__hanmunTest = {
   goHome: goHome,
   goDict: function(){ go('dict'); },
   addSrsTest: function(c){ addSrsChar(c); },
-  resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}}; srsState = {v:2, chars:{}, updated:null}; saveStamp(); saveProg(); saveSrs(); },
+  resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}, metListened:{}}; srsState = {v:2, chars:{}, updated:null}; saveStamp(); saveProg(); saveSrs(); },
   traceHintText: traceHintText,
   HZ: HZ,
   CHAR_INDEX: CHAR_INDEX,
@@ -3608,7 +3907,7 @@ window.__hanmunTest = {
   },
   getQueueSummary: function(){
     if(!sess) return null;
-    return sess.queue.map(function(s){ return {uid:s.uid, type:s.type, phase:s.phase, char:s.char, w:s.w, l:s.l, kind:s.kind, dir:s.dir, retry:!!s.retry}; });
+    return sess.queue.map(function(s){ return {uid:s.uid, type:s.type, phase:s.phase, char:s.char, w:s.w, l:s.l, kind:s.kind, dir:s.dir, retry:!!s.retry, reviewKind:s.reviewKind || null, reviewIdx:s.reviewIdx || null}; });
   },
   dumpAllQueues: function(){
     var out = [];
@@ -3616,6 +3915,7 @@ window.__hanmunTest = {
       var q = buildDayQueue(day);
       out.push({day:day, steps: q.map(function(s){
         var o = {type:s.type, phase:s.phase};
+        if(s.reviewKind) o.reviewKind = s.reviewKind;
         if(s.type === 'meet') o.char = s.char;
         if(s.type === 'hanjaQuiz'){ o.char = s.char; o.dir = s.dir; o.dis = s.dis || []; }
         if(s.type === 'match'){ o.kind = s.kind; o.pairs = s.pairs; }

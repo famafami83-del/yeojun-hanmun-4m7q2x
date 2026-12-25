@@ -496,3 +496,23 @@ button.wi-char:active{background:#E6EEFF}
 .trace-stage.faint{border-color:#B9CBEA}
 .trace-stage.noguide{border-color:#C9D7F2; background:#FFFDF8}
 .trace-stage.step-done{border-color:#19A974; box-shadow:0 0 0 4px rgba(25,169,116,.16)}
+
+/* ---------- v3.3: 만남 카드 필순 애니메이션 획순 번호 배지 ---------- */
+.snum.past{opacity:.4}
+.snum.done .sn-c{fill:#E3F7EE; stroke:#19A974; stroke-opacity:1}
+.snum.done .sn-t{fill:#0E7A54}
+
+/* ---------- v3.3: 가벼운 눈 복습 (전날 워밍업 · 주간 복습 · 눈으로 전체 복습) ---------- */
+.phase-badge.pw{background:#FFF3E0; color:#7A3E00}
+.phase-badge.pw .ph-num{background:#F28B30}
+.phase-badge.pwk{background:#E9F7EF; color:#0B5A3F}
+.phase-badge.pwk .ph-num{background:#19A974}
+.phase-badge.pe{background:#E9F7EF; color:#0B5A3F}
+.phase-badge.pe .ph-num{background:#19A974}
+.feat-eyes{grid-column:1/-1; min-height:80px; background:linear-gradient(135deg,#E9F9F1,#D6F2E4); box-shadow:0 6px 18px rgba(25,169,116,.14), inset 0 0 0 2px #A8E3C6}
+.feat-eyes small{color:#0B5A3F}
+.feat-eyes.empty{background:#FFFDF8; box-shadow:var(--shadow), inset 0 0 0 2px #EFE7DA}
+.feat-eyes.empty small{color:var(--ink-soft)}
+.gbar.has-cheer{flex-direction:column; align-items:stretch; gap:4px}
+.gbar-meet-cheer{text-align:center; font-size:12.5px; font-weight:800; color:#0E7A54; background:#E3F7EE; border-radius:999px; padding:4px 10px}
+@media (max-width:360px){.gbtn{font-size:16.5px}.gbtn.primary:disabled{font-size:14px}}
