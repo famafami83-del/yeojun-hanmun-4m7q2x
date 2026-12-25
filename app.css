@@ -50,13 +50,13 @@ header.top{position:sticky; top:0; z-index:20; background:linear-gradient(180deg
 .btn-go:active{transform:translateY(3px); box-shadow:none}
 
 .feat-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px}
-.feat-btn{border:none; border-radius:20px; padding:12px 11px; min-height:92px; display:flex; align-items:center; gap:8px; text-align:left; color:var(--ink); box-shadow:var(--shadow)}
+.feat-btn{border:none; border-radius:20px; padding:12px 10px; min-height:92px; display:flex; align-items:center; gap:7px; text-align:left; color:var(--ink); box-shadow:var(--shadow)}
 .feat-btn:active{transform:scale(.98)}
-.feat-btn .f-ico{font-size:27px; line-height:1; flex:none}
+.feat-btn .f-ico{font-size:24px; line-height:1; flex:none}
 .feat-btn .f-txt{flex:1; min-width:0}
-.feat-btn .f-txt b{display:block; font-size:14.5px; font-weight:800; letter-spacing:-.02em; line-height:1.25}
-.feat-btn .f-txt small{display:block; font-size:11px; font-weight:700; margin-top:3px; line-height:1.35; opacity:.85}
-.feat-btn .f-go{flex:none; font-size:13px; font-weight:900; opacity:.75}
+.feat-btn .f-txt b{display:block; font-size:14px; font-weight:800; letter-spacing:-.03em; line-height:1.25; white-space:nowrap}
+.feat-btn .f-txt small{display:block; font-size:10.5px; font-weight:700; margin-top:3px; line-height:1.35; opacity:.85}
+.feat-btn .f-go{display:none}
 .feat-review{background:linear-gradient(135deg,#FFF7E8,#FFE9CE); box-shadow:0 6px 18px rgba(242,139,48,.14), inset 0 0 0 2px #FFD9A8}
 .feat-review small{color:#8A4B08}
 .feat-review.empty{background:#FFFDF8; box-shadow:var(--shadow), inset 0 0 0 2px #EFE7DA}

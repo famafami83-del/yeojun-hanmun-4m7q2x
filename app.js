@@ -300,12 +300,10 @@ function renderHome(){
       '<button class="feat-btn feat-review' + (rv ? '' : ' empty') + '" data-act="home:review">' +
         '<span class="f-ico">🔁</span>' +
         '<span class="f-txt"><b>헷갈린 한자 복습</b><small>' + (rv ? rv + '자 · 오늘 다시 볼 한자' : '0자 · 틀린 한자는 여기에') + '</small></span>' +
-        '<span class="f-go">▶</span>' +
       '</button>' +
       '<button class="feat-btn feat-dict" data-act="nav:dict">' +
         '<span class="f-ico">✍️</span>' +
         '<span class="f-txt"><b>필순 도감</b><small>' + DICT_LIST.length + '자 · 보고 따라 쓰기</small></span>' +
-        '<span class="f-go">▶</span>' +
       '</button>' +
     '</div>' +
     '<div class="quick-grid">' +
@@ -2238,6 +2236,71 @@ window.__hanmunTest = {
   resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0}; srsState = {v:2, chars:{}, updated:null}; saveStamp(); saveProg(); saveSrs(); },
   traceHintText: traceHintText,
   HZ: HZ,
-  CHAR_INDEX: CHAR_INDEX
+  CHAR_INDEX: CHAR_INDEX,
+  /* ---- 테스트 드라이버 (화면에는 안 보임) ---- */
+  next: function(){ onSessionNext(); },
+  answer: function(i){ if(sess && sess.cur && (sess.cur.step.type === 'hanjaQuiz' || sess.cur.step.type === 'textbookQuiz')) onChoice(i); else if(subS) onSubqChoice(i); },
+  blockTile: function(i){ onBlockTile(i); },
+  blockHint: function(){ onBlockHint(); },
+  matchTap: function(side, i){ onMatchTap(side, i); },
+  reveal: function(){ onReveal(); },
+  traceHint: function(){ onTraceHint(); },
+  traceSkip: function(){ onTraceSkip(); },
+  restChoice: function(i){ onRestChoice(i); },
+  modalClose: function(){ closeModal(); },
+  guide: guideModal,
+  settings: settingsModal,
+  perfStart: function(mode){ if(mode === 'formation') startFormation(); else startJournal(); },
+  perfNext: onPerfNext,
+  perfChoice: onPerfChoice,
+  simulateStroke: function(strokeIdx, opts){
+    opts = opts || {};
+    var w = null;
+    if(curView === 'session' && sess && sess.cur && sess.cur.writer) w = sess.cur.writer;
+    else if(sheetS && sheetS.writer) w = sheetS.writer;
+    if(!w) return {ok:false, why:'no writer'};
+    if(!w._character || !w._positioner) return {ok:false, why:'not ready'};
+    var svg = w.target && w.target.node; if(!svg) return {ok:false, why:'no svg'};
+    var ch = w._character.symbol; var data = HZ[ch];
+    var med = data && data.medians ? data.medians[strokeIdx] : null;
+    if(!med) return {ok:false, why:'no median'};
+    var pos = w._positioner; var rect = svg.getBoundingClientRect();
+    function ext(p){ return {x: rect.left + pos.xOffset + pos.scale * p[0], y: rect.top + pos.height - pos.yOffset - pos.scale * p[1]}; }
+    function fire(target, type, pt){ target.dispatchEvent(new MouseEvent(type, {bubbles:true, cancelable:true, clientX:pt.x, clientY:pt.y, view:window})); }
+    var pts = [];
+    var stepN = opts.step || 3;
+    for(var i=0;i<med.length;i+=stepN) pts.push(ext(med[i]));
+    if(pts.length === 0 || pts[0].x !== ext(med[0]).x) pts.unshift(ext(med[0]));
+    pts.push(ext(med[med.length-1]));
+    fire(svg, 'mousedown', pts[0]);
+    for(var j=1;j<pts.length;j++) fire(svg, 'mousemove', pts[j]);
+    fire(document, 'mouseup', pts[pts.length-1]);
+    return {ok:true, char:ch, strokeIdx:strokeIdx, points:pts.length};
+  },
+  simulateWrongStroke: function(){
+    var w = null;
+    if(curView === 'session' && sess && sess.cur && sess.cur.writer) w = sess.cur.writer;
+    else if(sheetS && sheetS.writer) w = sheetS.writer;
+    if(!w) return {ok:false, why:'no writer'};
+    if(!w._character || !w._positioner) return {ok:false, why:'not ready'};
+    var svg = w.target && w.target.node; if(!svg) return {ok:false, why:'no svg'};
+    var pos = w._positioner; var rect = svg.getBoundingClientRect();
+    function ext(p){ return {x: rect.left + pos.xOffset + pos.scale * p[0], y: rect.top + pos.height - pos.yOffset - pos.scale * p[1]}; }
+    function fire(target, type, pt){ target.dispatchEvent(new MouseEvent(type, {bubbles:true, cancelable:true, clientX:pt.x, clientY:pt.y, view:window})); }
+    var pts = [ext([120, 120]), ext([200, 140]), ext([300, 150]), ext([420, 150])];
+    fire(svg, 'mousedown', pts[0]);
+    for(var j=1;j<pts.length;j++) fire(svg, 'mousemove', pts[j]);
+    fire(document, 'mouseup', pts[pts.length-1]);
+    return {ok:true};
+  },
+  getCurrentHit: function(){ return $('traceCount') ? $('traceCount').textContent : null; },
+  getTraceMsg: function(){ return $('traceMsg') ? $('traceMsg').textContent : null; },
+  getSheetMsg: function(){ return $('sheetMsg') ? $('sheetMsg').textContent : null; },
+  getSheetCount: function(){ return $('sheetCount') ? $('sheetCount').textContent : null; },
+  getProgFill: function(){ return $('gProgFill') ? $('gProgFill').style.width : null; },
+  getComboText: function(){ return $('gCombo') ? $('gCombo').textContent : null; },
+  getXpText: function(){ return $('gXp') ? $('gXp').textContent : null; },
+  getBarText: function(){ var b = $('gbar') ? $('gbar').querySelector('button') : null; return b ? {text:b.textContent, disabled:b.disabled} : null; },
+  getFinishHtml: function(){ return $('viewSession') ? $('viewSession').textContent.slice(0,300) : null; }
 };
 })();
