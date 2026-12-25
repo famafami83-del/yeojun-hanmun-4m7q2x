@@ -557,6 +557,7 @@ function cardLabel(step, st){
     case 'idiom_story': return st.no + ' · 성어 이야기 ' + step.sub + '/' + step.subTotal;
     case 'review': return '단원 정리 · ' + unitTitle(step.it.u) + ' ' + DATA.units[step.it.u].review.title;
     case 'check': return '확인 문제 · ' + DATA.units[step.it.u].review.checks[step.it.i].label;
+    case 'lcheck': return '확인 문제 · ' + DATA.lessons[step.it.l].checks[step.it.i].label;
     case 'play': return '한문아, 놀자 · ' + unitTitle(step.it.u);
   }
   return '';
@@ -674,8 +675,8 @@ function htmlCard(step){
       soundRow(false) + '</div>';
   }
 
-  if(step.type === 'check'){
-    u = DATA.units[it.u]; var ck = u.review.checks[it.i];
+  if(step.type === 'check' || step.type === 'lcheck'){
+    var ck = step.type === 'check' ? DATA.units[it.u].review.checks[it.i] : DATA.lessons[it.l].checks[it.i];
     SAY = {main: ck.answer, sub: ''};
     return '<div class="panel">' +
       '<div class="q-label">' + esc(cardLabel(step, st)) + '</div>' +
