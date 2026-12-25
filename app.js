@@ -492,7 +492,7 @@ function sheetTraceDone(skipped){
     return;
   }
   updateSheetCount('✓ ' + s.n + ' / ' + s.n + '획');
-  setSheetMsg('반짝! ‘' + s.char + '’을 다 썼어요! 👏', 'ok');
+  setSheetMsg('반짝! 다 썼어요! ‘' + s.char + '’ 완성! 👏', 'ok');
   showSparkles('sheetSparkles'); sfxDone();
   var h = CHAR_INDEX[s.char];
   if(h) sheetAddTimer(function(){ speak(h.hun + ' ' + h.eum, 1, null); }, 250);
@@ -626,6 +626,7 @@ function cloneStep(step){
 }
 function ensureSt(step){
   if(!step.st) step.st = {};
+  if(typeof step.st.wrongCount !== 'number') step.st.wrongCount = 0;
   return step.st;
 }
 
@@ -1398,7 +1399,7 @@ function finishTraceStep(step, skipped){
     setTraceMsg('괜찮아요! 글자를 보며 필순을 눈에 익혔어요. 다음에 다시 써 봐요.', '');
   } else {
     if(cnt) cnt.textContent = '✓ ' + st.n + ' / ' + st.n + '획';
-    setTraceMsg('반짝! ‘' + step.char + '’을 다 썼어요! 👏', 'ok');
+    setTraceMsg('반짝! 다 썼어요! ‘' + step.char + '’ 완성! 👏', 'ok');
     showSparkles('traceSparkles');
     sfxDone();
     if(!st.rewarded){ st.rewarded = true; addXP(15, true); }
