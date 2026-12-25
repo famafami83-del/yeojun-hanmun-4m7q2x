@@ -459,3 +459,27 @@ button.wi-char:active{background:#E6EEFF}
 .primer-row{background:#F4F8FF; border-radius:16px; padding:10px 12px; text-align:left}
 .primer-row .primer-term{display:inline-block; font-size:17px; font-weight:800; color:var(--navy); margin-bottom:2px}
 .primer-row .primer-def{font-size:15px; font-weight:600; line-height:1.5; color:var(--ink)}
+
+/* ---------- v3.1: 만남 카드 큰 필순 스테이지 + 다시 보기 ---------- */
+.meet-head{text-align:center; margin:2px 0 4px}
+.meet-head .hanja-name{justify-content:center; font-size:24px; margin-top:0}
+.meet-head .chips{justify-content:center}
+.meet-stage{margin-top:8px}
+.meet-bar{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px}
+.meet-hint{font-size:13px; font-weight:800; color:var(--navy); text-align:left; line-height:1.35}
+.meet-replay{flex:none; border:none; border-radius:999px; padding:8px 14px; font-size:13.5px; font-weight:800; background:#EEF3FF; color:var(--navy); min-height:40px; box-shadow:inset 0 0 0 2px #D9E0EF}
+.meet-replay:disabled{opacity:.45}
+.meet-replay:active{transform:scale(.97)}
+
+/* ---------- v3.1: 따라 쓰기 5회 회차 표시 ---------- */
+.rep-head{display:flex; align-items:center; justify-content:space-between; gap:10px; margin:2px 0 4px; padding:10px 14px; border-radius:18px; background:linear-gradient(135deg,#FFF3DF,#FFE7C4); box-shadow:inset 0 0 0 2px #F6D39C}
+.rep-title{font-size:21px; font-weight:800; color:#7A3E00; letter-spacing:-.01em; white-space:nowrap}
+.rep-title b{font-size:28px; color:#D96A0B; margin:0 1px}
+.rep-dots{display:flex; align-items:center; gap:4px; font-size:24px; line-height:1}
+.rep-dot{display:inline-block; width:24px; text-align:center; color:#C9D2E4}
+.rep-dot.done{color:#19A974}
+.rep-dot.cur{color:#F28B30; font-weight:900; transform:scale(1.18)}
+.guide-line{font-size:13px; font-weight:800; color:var(--navy); text-align:center; margin:0 0 6px}
+.trace-stage.faint{border-color:#B9CBEA}
+.trace-stage.noguide{border-color:#C9D7F2; background:#FFFDF8}
+.trace-stage.step-done{border-color:#19A974; box-shadow:0 0 0 4px rgba(25,169,116,.16)}

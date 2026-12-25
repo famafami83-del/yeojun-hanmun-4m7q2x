@@ -57,6 +57,18 @@ var progState = loadJSON(K_PROG, {v:1, perf:{journal:0, formation:0}, lastDayDon
 if(!progState || typeof progState !== 'object') progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null};
 if(!progState.perf) progState.perf = {journal:0, formation:0};
 if(typeof progState.xp !== 'number') progState.xp = 0;
+if(!progState.metSeen || typeof progState.metSeen !== 'object') progState.metSeen = {};
+// v3.1: 이미 필순 애니메이션을 끝까지 본 글자(만남 카드) — 다시 만나면 잠금 없이 바로 활성
+function meetWatched(step, st){
+  if(st && st.meetDone) return true;
+  return !!(step && progState.metSeen && progState.metSeen[step.char]);
+}
+function markMeetWatched(step){
+  var st = ensureSt(step);
+  st.meetDone = true;
+  if(!progState.metSeen) progState.metSeen = {};
+  if(step && step.char && !progState.metSeen[step.char]){ progState.metSeen[step.char] = 1; saveProg(); }
+}
 var srsState = loadJSON(K_SRS, {v:2, chars:{}, updated:null});
 if(!srsState || typeof srsState !== 'object') srsState = {v:2, chars:{}, updated:null};
 if(!srsState.chars || typeof srsState.chars !== 'object') srsState.chars = {};
@@ -505,7 +517,7 @@ function renderHome(){
     var dd = dayData(d); var s = stationOfDay(d);
     kicker = s.no + ' ' + s.name + ' · Day ' + d;
     title = dd.title;
-    sub = '① 눈도장 → ② 눈 반복 → ③ 쓰기 · 10~15분 컷';
+    sub = '필순 자동재생 → 5회 따라 쓰기 → 눈 반복 게임 · 10~15분 컷';
     btnAct = 'home:start'; btnData = ' data-day="' + d + '"';
     btnText = 'Day ' + d + ' 시작하기 ▶';
   } else {
@@ -544,7 +556,7 @@ function renderHome(){
       '<button class="quick-btn" data-act="nav:map"><span class="q-ico">🚇</span><span class="q-t">전체 노선도</span><span class="q-s">4개 역 · 40일</span></button>' +
       '<button class="quick-btn" data-act="nav:perf"><span class="q-ico">📝</span><span class="q-t">수행평가 연습</span><span class="q-s">성찰 일지 · 형성평가</span></button>' +
     '</div>' +
-    '<div class="home-tip">하루에 한 Day, 10~15분이면 충분해요.<br>틀려도 괜찮아요 — 조금 뒤에 다시 만나서 맞혀 보면 돼요.</div>';
+    '<div class="home-tip">하루에 한 Day, 10~15분이면 충분해요.<br>한 글자 = 만남 카드(필순 자동재생) → 5번 따라 쓰기 → 눈 반복 게임!<br>틀려도 괜찮아요 — 조금 뒤에 다시 만나서 맞혀 보면 돼요.</div>';
 }
 
 /* ---------- DICT (필순 도감) ---------- */
@@ -876,7 +888,7 @@ function cloneMap(m){ var o = {}; for(var k in m){ if(m.hasOwnProperty(k)) o[k] 
 var PHASE_INFO = {
   1: {num:'1단계', title:'눈도장 찍기', sub:'👀 먼저 배워요', cls:'p1'},
   2: {num:'2단계', title:'눈으로 반복 익히기', sub:'🎮 반복해서 눈에 익혀요', cls:'p2'},
-  3: {num:'3단계', title:'마지막에 손으로 쓰기', sub:'✍️ 이제 써 볼까요?', cls:'p3'}
+  3: {num:'3단계', title:'손으로 따라 쓰기', sub:'✍️ 5회 써 봐요', cls:'p3'}
 };
 var PRINCIPLE_TERMS = ['상형', '지사', '회의', '형성'];
 var STRUCT_TERMS = ['병렬', '수식', '주술', '술목', '술보'];
@@ -1097,7 +1109,8 @@ function splitChunks(list, firstChunkSize){
   }
   return out;
 }
-function traceEligible(c){ return !!HZ[c] && strokeCount(c) >= 4 && strokeCount(c) <= 13; }
+// v3.1: 한 글자 패키지(만남 → 5회 따라 쓰기)는 필순 데이터가 있는 모든 새 글자가 대상 (획수 제한 없음)
+function traceEligible(c){ return !!HZ[c] && strokeCount(c) >= 1; }
 
 /* ---------- v3: Day 세션 = ① 눈도장 찍기 → ② 눈으로 반복 → ③ 손으로 쓰기 ---------- */
 function buildDayQueue(day){
@@ -1132,15 +1145,22 @@ function buildDayQueue(day){
     STRUCT_TERMS.forEach(function(t){ seen.covered[t] = 1; });
   }
 
-  /* ===== 청크 미니 루프: [① 만나기 → ② 눈으로 반복 맞추기] ===== */
+  /* ===== 한 글자 패키지(v3.1): ① 만남 카드(필순 자동재생·뜻) → ② 바로 이어서 5회 따라 쓰기 ===== */
+  function emitMeetPackage(l, c, extra){
+    var ex = {l:l, char:c, phase:1};
+    var tx = {l:l, char:c, phase:3, writeChallenge:true};
+    if(extra){ for(var k in extra){ if(extra.hasOwnProperty(k)){ ex[k] = extra[k]; tx[k] = extra[k]; } } }
+    steps.push(mkStep('meet', ex));
+    seen.hanja[c] = 1;
+    if(traceEligible(c)) steps.push(mkStep('trace', tx));
+  }
+
+  /* ===== 청크 미니 루프: [① 한 글자 패키지(만남→따라쓰기) × 2~3] → [② 눈으로 반복 맞추기] ===== */
   function emitChunk(chunk){
     if(!chunk.length) return;
-    // ① 1글자씩 크게 만남 (여기서 비로소 seenHanja.add)
-    chunk.forEach(function(it){
-      steps.push(mkStep('meet', {l:it.l, char:it.c, phase:1}));
-      seen.hanja[it.c] = 1;
-    });
-    // ② 한자 보고 → 훈·음 고르기
+    // ① 1글자씩 크게 만남 → 바로 5회 따라 쓰기 (한 글자 패키지)
+    chunk.forEach(function(it){ emitMeetPackage(it.l, it.c, null); });
+    // ② 2~3글자 패키지가 모이면: 한자 보고 → 훈·음 고르기
     chunk.forEach(function(it){ steps.push(mkHanjaQuizStep(it.l, it.c, 'a', 2, seen)); });
     // ② 훈·음 듣고 → 한자 고르기
     chunk.forEach(function(it){ steps.push(mkHanjaQuizStep(it.l, it.c, 'b', 2, seen)); });
@@ -1153,9 +1173,8 @@ function buildDayQueue(day){
   function meetWordChars(l, w){
     w.split('').forEach(function(c){
       if(seen.hanja[c]) return;
-      // 단어·성어에 쓰인 글자 중 아직 안 배운 글자(예: 線, 煙)도 만남 카드로 먼저 가르친 뒤에 조립한다
-      steps.push(mkStep('meet', {l:l, char:c, phase:1, preMeet:true}));
-      seen.hanja[c] = 1;
+      // 단어·성어에 쓰인 글자 중 아직 안 배운 글자(예: 線, 煙)도 만남 카드 + 5회 따라 쓰기 패키지로 먼저 가르친 뒤에 조립한다
+      emitMeetPackage(l, c, {preMeet:true});
     });
   }
   function emitWord(l, w){
@@ -1172,10 +1191,26 @@ function buildDayQueue(day){
     steps.push(mkStep('block', {l:l, w:w, kind:'idiom', phase:2}));
   }
 
-  // 오늘의 한자 = 2~3글자씩 묶어 미니 루프 (Day 1 시작은 seenHanja=∅ 이므로 첫 묶음은 2글자: 漢·字)
+  // 오늘 새 한자 = 2~3글자씩 묶어 미니 루프 (Day 1 시작은 seenHanja=∅ 이므로 첫 묶음은 2글자: 漢·字)
   var firstChunk = Object.keys(before.hanja).length === 0 ? 2 : 0;
   var chunks = splitChunks(allHanja, firstChunk);
   chunks.forEach(emitChunk);
+
+  // 오늘 새 한자가 없는 날(Day 10·27·40): 이전에 배운 이 역 글자 2자로 한 글자 패키지(만남 → 5회 따라 쓰기)
+  if(allHanja.length === 0){
+    var reviewTraceChars = [];
+    var coreBefore = coreSeenBefore(day);
+    (DICT_BY_STATION[d.station] || []).forEach(function(c){
+      if(reviewTraceChars.length >= 2) return;
+      if(!coreBefore[c] || !traceEligible(c)) return;
+      if(reviewTraceChars.indexOf(c) >= 0) return;
+      reviewTraceChars.push(c);
+    });
+    reviewTraceChars.forEach(function(c){
+      var info = CHAR_INDEX[c];
+      emitMeetPackage((info && info.lesson) || '', c, {review:true});
+    });
+  }
 
   // 단어·성어: 글자 만남 → 미리보기(뜻·글자 풀이) → 조립
   var idiomParts = {};
@@ -1223,29 +1258,7 @@ function buildDayQueue(day){
     else if(it.k === 'lcheck') steps.push(mkStep('lcheck', {l:it.l, i:it.i, phase:2}));
   });
 
-  /* ===== ③ 3단계: 맨 마지막, 눈으로 다 익힌 뒤 손으로 따라쓰기 (2~3자) ===== */
-  var traceChars = [];
-  var budget = allHanja.length >= 6 ? 3 : 2;
-  allHanja.forEach(function(it){
-    if(traceChars.length >= budget) return;
-    if(traceChars.indexOf(it.c) >= 0) return;
-    if(!traceEligible(it.c)) return;
-    traceChars.push(it.c);
-  });
-  if(traceChars.length < 2){
-    // 오늘 새 한자가 없는 날(Day 10·27·40): 이전에 배우고 눈으로 맞춰 본 이 역 글자에서 고른다
-    var coreBefore = coreSeenBefore(day);
-    (DICT_BY_STATION[d.station] || []).forEach(function(c){
-      if(traceChars.length >= 2) return;
-      if(traceChars.indexOf(c) >= 0) return;
-      if(!coreBefore[c] || !traceEligible(c)) return;
-      traceChars.push(c);
-    });
-  }
-  traceChars.forEach(function(c){
-    var info = CHAR_INDEX[c];
-    steps.push(mkStep('trace', {l:(info && info.lesson) || '', char:c, phase:3, writeChallenge:true}));
-  });
+  /* ===== ③ 따라 쓰기(5회)는 v3.1부터 각 글자의 만남 카드 바로 뒤에 붙는다 (emitMeetPackage) ===== */
 
   return steps;
 }
@@ -1262,18 +1275,20 @@ function buildReviewQueue(chars){
     if(l) (l.hanja || []).forEach(function(h){ seen.hanja[h.char] = 1; });
   });
   var steps = [];
+  var traced = 0;
   chars.forEach(function(c){
     var info = CHAR_INDEX[c]; if(!info) return;
     steps.push(mkStep('meet', {l:info.lesson, char:c, review:true, phase:1}));
+    // v3.1: 복습도 한 글자 패키지 — 만남 바로 뒤에 5회 따라 쓰기(최대 2자)
+    if(traced < 2 && traceEligible(c)){
+      steps.push(mkStep('trace', {l:info.lesson, char:c, review:true, phase:3, writeChallenge:true}));
+      traced++;
+    }
   });
   chars.forEach(function(c){
     var info = CHAR_INDEX[c]; if(!info) return;
     steps.push(mkHanjaQuizStep(info.lesson, c, 'a', 2, seen, {review:true}));
     steps.push(mkHanjaQuizStep(info.lesson, c, 'b', 2, seen, {review:true}));
-  });
-  chars.slice(0, 2).forEach(function(c){
-    var info = CHAR_INDEX[c]; if(!info) return;
-    steps.push(mkStep('trace', {l:info.lesson, char:c, review:true, phase:3}));
   });
   return steps;
 }
@@ -1385,7 +1400,10 @@ function curTimer(fn, ms){
   var id = setTimeout(fn, ms); sess.cur.timers.push(id);
 }
 function destroyCurWriter(){
-  if(sess && sess.cur && sess.cur.writer){ try{ sess.cur.writer.cancelQuiz(); }catch(e){} }
+  if(!sess || !sess.cur) return;
+  if(sess.cur.writer){ try{ sess.cur.writer.cancelQuiz(); }catch(e){} }
+  if(sess.cur.meetWriter){ try{ sess.cur.meetWriter.cancelQuiz(); }catch(e){} }
+  if(sess.cur.mini){ try{ sess.cur.mini.cancelQuiz(); }catch(e){} }
 }
 function stepSrsChars(step){
   var out = [];
@@ -1432,10 +1450,11 @@ function scheduleRetry(step){
   clone.retryCount = (step.retryCount || 0) + 1;
   clone.retryOf = step.uid;
   var pos = sess.idx + 2 + Math.floor(Math.random() * 2);
-  // v3: 다시 만난 문제는 2단계(눈으로 익히기) 안에서만 — 3단계 따라쓰기보다 앞에 놓는다
+  // v3.1: 다시 만난 문제는 다음 '한 글자 패키지'(meet→trace) 앞에만 넣는다 — 패키지 사이를 갈라놓지 않는다
   var limit = sess.queue.length;
   for(var i = sess.idx + 1; i < sess.queue.length; i++){
-    if(sess.queue[i].phase === 3){ limit = i; break; }
+    var qs = sess.queue[i];
+    if(qs.type === 'meet' && sess.queue[i + 1] && sess.queue[i + 1].type === 'trace'){ limit = i; break; }
   }
   if(pos > limit) pos = limit;
   if(pos < sess.idx + 1) pos = sess.idx + 1;
@@ -1475,7 +1494,7 @@ function cardLabel(step, st){
     case 'hanjaQuiz': return '🎯 한자 퀴즈' + (step.retry ? ' · 다시 만난 문제' : '');
     case 'textbookQuiz': return '확인 퀴즈 ' + (step.qi + 1) + ' / ' + step.qtotal;
     case 'block': return '🧱 한자 블록 조립 · ' + (step.kind === 'idiom' ? '성어' : '단어');
-    case 'trace': return '✍️ 손가락 필순 챌린지';
+    case 'trace': return '✍️ 필순 따라 쓰기 · 5회 챌린지';
     case 'match': return '🧩 ' + step.title;
     case 'wordIntro': return step.kind === 'idiom' ? '📖 성어 미리 보기' : '🧱 새 단어 미리 보기';
     case 'idiomMean': return '📖 성어 · 겉뜻과 속뜻';
@@ -1567,25 +1586,24 @@ function htmlConcept(step){
 function htmlMeet(step){
   var l = DATA.lessons[step.l];
   var h = findHanja(l, step.char);
-  var idx = CHAR_INDEX[step.char];
+  var n = strokeCount(step.char);
+  var hasStroke = !!(HZ[step.char] && HAS_HZ && n > 0);
   SAY = {main: joinSpeech([h.hun + ' ' + h.eum, h.note || '']), sub: ''};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
-    '<div class="meet-row">' +
-      '<div class="meet-char" id="meetMiniWrap"><div class="writer-box" id="meetMini"></div></div>' +
-      '<div class="meet-info">' +
-        '<div class="hanja-name"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + tokHtml(h.hun, 'main') + '</span><span class="hn-eum">' + tokHtml(h.eum, 'main') + '</span></div>' +
-        '<div class="chips"><span class="chip-tag">' + h.strokes + '획</span>' +
-          (h.principle ? '<span class="chip-tag pr">' + (/^교과서/.test(h.psrc || '') ? '' : '참고 · ') + esc(h.principle) + '</span>' : '') +
-        '</div>' +
-        '<div class="mini-label" style="text-align:left;margin-top:6px">필순이 저절로 그려져요</div>' +
+    '<div class="meet-head">' +
+      '<div class="hanja-name"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + tokHtml(h.hun, 'main') + '</span><span class="hn-eum">' + tokHtml(h.eum, 'main') + '</span></div>' +
+      '<div class="chips"><span class="chip-tag">' + h.strokes + '획</span>' +
+        (h.principle ? '<span class="chip-tag pr">' + (/^교과서/.test(h.psrc || '') ? '' : '참고 · ') + esc(h.principle) + '</span>' : '') +
       '</div>' +
     '</div>' +
-    (h.note ? '<div class="note-box" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
-    '<div class="meet-btns">' +
-      '<button class="stroke-btn blue" data-act="s:stroke" data-mode="anim">▶ 필순 보기</button>' +
+    '<div class="stroke-stage meet-stage" id="meetStage"><div class="tian"></div><div class="writer-box" id="meetWriter"></div>' +
+      '<div class="stroke-count" id="meetCount">' + (hasStroke ? '0 / ' + n + '획' : '글자') + '</div><div class="sparkles" id="meetSparkles"></div></div>' +
+    '<div class="meet-bar">' +
+      '<span class="meet-hint" id="meetHint">필순이 저절로 그려져요</span>' +
+      '<button class="meet-replay" id="meetReplay" data-act="meet:replay" disabled>↻ 다시 보기</button>' +
     '</div>' +
-    '<div class="mini-label">필순을 눈으로 먼저 보고, 따라쓰기는 맨 마지막에 해요</div>' +
+    (h.note ? '<div class="note-box" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
     soundRow(false) +
     '</div>';
@@ -1765,30 +1783,68 @@ function htmlBlock(step){
     '</div>';
 }
 
+/* ---------- v3.1: 따라 쓰기 5회 필수 (회차별 가이드 페이딩) ---------- */
+var TRACE_REPS = 5;
+function traceRepMsg(rep){
+  if(rep >= TRACE_REPS) return '5/5 완벽해요! 👏';
+  return rep + '/5 완료! ' + (TRACE_REPS - rep) + '번 더 써 볼까요? ✨';
+}
+function traceGuideFor(rep){
+  if(rep <= 2) return {outline:true, outlineColor:'#8FA9D9', outlineWidth:3, faint:false, firstHint:true, label:'🖌️ 진한 가이드선을 따라 써요', msg:'진한 글씨를 따라 손가락으로 한 획씩 써 보세요.'};
+  if(rep <= 4) return {outline:true, outlineColor:'rgba(143,169,217,0.42)', outlineWidth:2, faint:true, firstHint:false, label:'🖌️ 연한 가이드선을 따라 써요', msg:'가이드선이 연해졌어요! 같은 획 순서로 다시 써 봐요.'};
+  return {outline:false, outlineColor:'#CFDAF0', outlineWidth:2, faint:false, firstHint:false, label:'🧠 가이드선 없이! 스스로 떠올려 써요', msg:'이제 가이드선이 없어요. 기억으로 써 보고, 막히면 💡 다음 획 힌트를 눌러요.'};
+}
+function traceDotsHtml(rep, done){
+  var out = '';
+  for(var i=0;i<TRACE_REPS;i++){
+    var cls = 'rep-dot', ch = '○';
+    if(i < rep){ cls += ' done'; ch = '●'; }
+    else if(i === rep && !done){ cls += ' cur'; }
+    out += '<span class="' + cls + '">' + ch + '</span>';
+  }
+  return out;
+}
+function updateRepHead(step){
+  var st = ensureSt(step);
+  var curRep = st.done ? TRACE_REPS : Math.min(TRACE_REPS, (st.rep || 0) + 1);
+  var t = $('repTitle'), d = $('repDots'), g = $('guideLine');
+  if(t){
+    if(st.done) t.innerHTML = '✍️ <b>' + TRACE_REPS + '</b> / ' + TRACE_REPS + '회 완료!';
+    else t.innerHTML = '✍️ <b>' + curRep + '</b> / ' + TRACE_REPS + '회째';
+  }
+  if(d){ d.innerHTML = traceDotsHtml(st.rep || 0, !!st.done); d.setAttribute('aria-label', TRACE_REPS + '회 중 ' + (st.rep || 0) + '회 완료'); }
+  if(g) g.textContent = st.done ? '🎉 5회 모두 썼어요! 필순 완성!' : traceGuideFor(curRep).label;
+}
+
 function htmlTrace(step){
   var st = ensureSt(step);
   var h = findHanja(DATA.lessons[step.l], step.char);
   var n = strokeCount(step.char);
   if(st.n === undefined) st.n = n;
+  if(typeof st.rep !== 'number') st.rep = st.skipped ? TRACE_REPS : 0;
   if(st.done === undefined) st.done = false;
-  if(st.skipped === undefined) st.skipped = false;
   if(st.msg === undefined) st.msg = '';
   SAY = {main: joinSpeech([h.hun + ' ' + h.eum, h.note || '']), sub: ''};
-  var countTxt = st.done ? (st.skipped ? '전체 글자 보기' : '✓ ' + n + ' / ' + n + '획') : (st.strokes || 0) + ' / ' + n + '획';
+  var curRep = st.done ? TRACE_REPS : Math.min(TRACE_REPS, st.rep + 1);
+  var countTxt = st.done ? '✓ ' + n + ' / ' + n + '획' : '0 / ' + n + '획';
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '') +
+    '<div class="rep-head" id="repHead">' +
+      '<div class="rep-title" id="repTitle">' + (st.done ? '✍️ <b>' + TRACE_REPS + '</b> / ' + TRACE_REPS + '회 완료!' : '✍️ <b>' + curRep + '</b> / ' + TRACE_REPS + '회째') + '</div>' +
+      '<div class="rep-dots" id="repDots" aria-label="' + TRACE_REPS + '회 중 ' + (st.rep || 0) + '회 완료">' + traceDotsHtml(st.rep || 0, !!st.done) + '</div>' +
+    '</div>' +
+    '<div class="guide-line" id="guideLine">' + esc(st.done ? '🎉 5회 모두 썼어요! 필순 완성!' : traceGuideFor(curRep).label) + '</div>' +
     '<div class="sheet-name" style="margin-bottom:2px"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + tokHtml(h.hun, 'main') + '</span><span class="hn-eum">' + tokHtml(h.eum, 'main') + '</span></div>' +
     (h.note ? '<div class="trace-note" style="margin-top:0" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     '<div style="margin-top:6px">' + soundRowMini('main') + '</div>' +
     '<div class="trace-stage' + (st.done ? ' done' : '') + '" id="traceStage"><div class="tian"></div><div class="writer-box" id="traceWriter"></div>' +
       '<div class="stroke-count" id="traceCount">' + countTxt + '</div><div class="sparkles" id="traceSparkles"></div></div>' +
-    '<div class="trace-msg' + (st.msgCls ? ' ' + st.msgCls : '') + '" id="traceMsg">' + esc(st.msg || '연한 글씨를 따라 손가락으로 한 획씩 써 보세요.') + '</div>' +
+    '<div class="trace-msg' + (st.msgCls ? ' ' + st.msgCls : '') + '" id="traceMsg">' + esc(st.msg || traceGuideFor(curRep).msg) + '</div>' +
     '<div class="trace-btns">' +
       '<button class="tbtn hint" data-act="trace:hint">💡 다음 획 힌트</button>' +
-      '<button class="tbtn skip" data-act="trace:skip">⏭ 다음으로</button>' +
     '</div>' +
-    '<div class="trace-note">틀려도 괜찮아요! 획이 조금 달라도 천천히 다시 그려 보면 돼요.</div>' +
+    '<div class="trace-note">틀려도 괜찮아요! 5번 다 써야 다음으로 넘어가요.</div>' +
     '</div>';
 }
 
@@ -1960,46 +2016,140 @@ function renderStep(keepScroll){
   window.scrollTo(0, keepScroll ? y : 0);
 }
 function afterRenderStep(step){
-  if(step.type === 'meet') initMeetMini(step);
+  if(step.type === 'meet') initMeetAnim(step);
   else if(step.type === 'trace') initSessionTrace(step);
 }
-function initMeetMini(step){
-  var el = $('meetMini'); if(!el) return;
-  if(!HZ[step.char] || !HAS_HZ){
-    el.innerHTML = '<div class="hanja" style="font-size:64px;line-height:108px;text-align:center;width:100%">' + esc(step.char) + '</div>';
+/* ---------- v3.1: 만남 카드 — 큰 칸에서 필순 자동 1회 재생 + 완료해야 다음 활성 ---------- */
+function objParticleFor(s){
+  s = String(s || '');
+  if(!s) return '를';
+  var code = s.charCodeAt(s.length - 1);
+  if(code < 0xAC00 || code > 0xD7A3) return '를';
+  return (((code - 0xAC00) % 28) > 0 ? '을' : '를');
+}
+function initMeetAnim(step){
+  var st = ensureSt(step);
+  var el = $('meetWriter'); if(!el) return;
+  var char = step.char; var n = strokeCount(char);
+  var countEl = $('meetCount'), hintEl = $('meetHint'), replayEl = $('meetReplay'), stage = $('meetStage'), sp = $('meetSparkles');
+  var h = findHanja(DATA.lessons[step.l], char);
+  var wasWatched = meetWatched(step, st);
+  var curRef = sess.cur;
+  var token = {};
+  curRef.meetToken = token;
+
+  function fallbackText(){
+    el.innerHTML = '<div class="hanja" style="font-size:150px;line-height:276px;text-align:center;width:100%;color:#1B2A4A">' + esc(char) + '</div>';
+  }
+  function unlock(){
+    markMeetWatched(step);
+    if(replayEl) replayEl.disabled = false;
+    if(hintEl) hintEl.textContent = '필순 완성! 이제 ‘' + h.hun + ' ' + h.eum + '’' + objParticleFor(h.hun + ' ' + h.eum) + ' 기억해요';
+    updateBar();
+  }
+  if(!HZ[char] || !HAS_HZ || !n){
+    fallbackText();
+    if(countEl) countEl.textContent = '필순 자료 없음';
+    if(hintEl) hintEl.textContent = '이 글자는 필순 애니메이션 없이 뜻으로 배워요';
+    markMeetWatched(step);
+    updateBar();
     return;
   }
-  var size = el.clientWidth || 108;
+  var size = el.clientWidth || 300;
+  var speed = n >= 14 ? 2.3 : (n >= 10 ? 1.75 : 1.35);
+  var gap = n >= 14 ? 120 : 190;
+  var w;
   try{
-    var mini = HanziWriter.create(el, step.char, {charDataLoader:hzLoader, width:size, height:size, padding:8, showOutline:true, showCharacter:false, outlineColor:'#D5DFF2', strokeColor:'#2E5FD0', strokeFadeDuration:120, strokeAnimationSpeed:1.8, delayBetweenStrokes:180});
-    sess.cur.mini = mini;
-    mini.animateCharacter({});
+    w = HanziWriter.create(el, char, {charDataLoader:hzLoader, width:size, height:size, padding:12, showOutline:true, showCharacter:false, outlineColor:'#CFDAF0', strokeColor:'#1F3A68', strokeFadeDuration:180, strokeAnimationSpeed:speed});
   }catch(e){
-    el.innerHTML = '<div class="hanja" style="font-size:64px;line-height:108px;text-align:center;width:100%">' + esc(step.char) + '</div>';
+    fallbackText();
+    if(hintEl) hintEl.textContent = '필순 애니메이션을 틀 수 없어요';
+    markMeetWatched(step);
+    updateBar();
+    return;
   }
+  curRef.meetWriter = w;
+  var i = 0;
+  if(replayEl) replayEl.disabled = true;
+  if(stage) stage.classList.remove('done');
+  if(sp) sp.innerHTML = '';
+  if(countEl) countEl.textContent = '0 / ' + n + '획';
+  if(hintEl) hintEl.textContent = wasWatched ? '필순을 다시 보고 있어요' : '필순을 끝까지 보면 넘어갈 수 있어요';
+
+  function alive(){ return !!(sess && sess.cur === curRef && curRef.meetToken === token); }
+  function completeAnim(){
+    if(!alive()) return;
+    if(stage) stage.classList.add('done');
+    if(countEl) countEl.textContent = '✓ ' + n + ' / ' + n + '획';
+    showSparkles('meetSparkles');
+    sfxDone();
+    unlock();
+  }
+  function nextStroke(){
+    if(!alive()) return;
+    if(i >= n){ completeAnim(); return; }
+    if(countEl) countEl.textContent = (i + 1) + ' / ' + n + '획';
+    try{
+      w.animateStroke(i, {onComplete: function(){ if(!alive()) return; i++; curTimer(nextStroke, gap); }});
+    }catch(e){ i++; curTimer(nextStroke, 30); }
+  }
+  curTimer(nextStroke, 60);
+  // 안전장치: 애니메이션이 어떤 이유로 멈춰도 갇히지 않게 충분한 시간 뒤 잠금 해제
+  curTimer(function(){
+    if(!alive() || st.meetDone) return;
+    if(stage) stage.classList.add('done');
+    if(countEl) countEl.textContent = '✓ ' + n + ' / ' + n + '획';
+    unlock();
+  }, n * 2200 + 5000);
 }
+function onMeetReplay(){
+  if(!sess || !sess.cur || sess.cur.step.type !== 'meet') return;
+  renderStep(true);
+}
+/* ---------- v3.1: 따라 쓰기 — 5회 필수 (회차별 가이드 페이딩) ---------- */
 function initSessionTrace(step){
   var st = ensureSt(step);
   if(st.done) return;
   var el = $('traceWriter'); if(!el) return;
   if(!HZ[step.char] || !HAS_HZ){
-    st.done = true; st.skipped = true;
-    setTraceMsg('이 글자는 필순 데이터가 없어 필순 연습을 건너뛸게요.', '');
+    st.done = true; st.skipped = true; st.rep = TRACE_REPS; st.n = strokeCount(step.char);
+    setTraceMsg('이 글자는 필순 데이터가 없어 따라 쓰기를 건너뛸게요.', '');
+    updateRepHead(step);
     updateBar();
     return;
   }
+  startTraceRep(step);
+}
+function startTraceRep(step){
+  var st = ensureSt(step);
+  var el = $('traceWriter'); if(!el) return;
+  var char = step.char; var n = strokeCount(char); st.n = n;
+  var rep = Math.min(TRACE_REPS, (st.rep || 0) + 1);
+  var guide = traceGuideFor(rep);
   var size = el.clientWidth || 300;
-  var n = strokeCount(step.char); st.n = n;
+  var stage = $('traceStage'), sp = $('traceSparkles'), cEl = $('traceCount');
+  el.innerHTML = '';
+  st.strokes = 0; st.writerRep = rep;
+  if(stage){ stage.classList.remove('done'); stage.classList.remove('step-done'); stage.classList.toggle('faint', guide.faint); stage.classList.toggle('noguide', !guide.outline); }
+  if(sp) sp.innerHTML = '';
+  if(cEl) cEl.textContent = '0 / ' + n + '획';
+  updateRepHead(step);
+  setTraceMsg(guide.msg, '');
+  updateBar();
   var w;
   try{
-    w = HanziWriter.create(el, step.char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
-  }catch(e){ st.done = true; st.skipped = true; setTraceMsg('필순 연습을 시작하지 못했어요.', ''); updateBar(); return; }
+    w = HanziWriter.create(el, char, {charDataLoader:hzLoader, width:size, height:size, padding:10, showOutline:guide.outline, showCharacter:false, outlineColor:guide.outlineColor, strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:guide.outlineWidth, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
+  }catch(e){
+    st.done = true; st.skipped = true; st.rep = TRACE_REPS;
+    setTraceMsg('필순 연습을 시작하지 못했어요.', '');
+    updateRepHead(step); updateBar(); return;
+  }
   sess.cur.writer = w;
   w.quiz({
     onCorrectStroke: function(d){
       if(!sess || !sess.cur || sess.cur.writer !== w) return;
       var cnt = d.strokeNum + 1; st.strokes = cnt;
-      var cEl = $('traceCount'); if(cEl) cEl.textContent = cnt + ' / ' + n + '획';
+      var ce = $('traceCount'); if(ce) ce.textContent = cnt + ' / ' + n + '획';
       setTraceMsg(cnt >= n ? '다 썼어요!' : (d.mistakesOnStroke === 0 ? '좋아요! 그 획이에요. 이어서 써 봐요.' : '맞았어요! 이어서 다음 획!'), 'ok');
       if(d.mistakesOnStroke === 0) sfxTick();
     },
@@ -2009,32 +2159,56 @@ function initSessionTrace(step){
     },
     onComplete: function(){
       if(!sess || !sess.cur || sess.cur.writer !== w) return;
-      finishTraceStep(step, false);
+      completeTraceRep(step);
     }
   });
+  // 1~2회차: 첫 획 힌트 강조
+  if(guide.firstHint){
+    curTimer(function(){
+      if(!sess || !sess.cur || sess.cur.writer !== w) return;
+      if(st.strokes > 0 || st.done) return;
+      var idx = currentStrokeIndex(w);
+      try{ w.highlightStroke(idx); }catch(e){}
+      setTraceMsg('첫 획은 여기! 반짝이는 노란 획을 따라 그려 봐요.', '');
+    }, 450);
+  }
+}
+function completeTraceRep(step){
+  var st = ensureSt(step);
+  if(st.done) return;
+  st.rep = Math.min(TRACE_REPS, (st.rep || 0) + 1);
+  var rep = st.rep;
+  st.strokes = st.n;
+  var ce = $('traceCount'); if(ce) ce.textContent = '✓ ' + st.n + ' / ' + st.n + '획';
+  updateRepHead(step);
+  if(rep > (st.xpReps || 0)){ st.xpReps = rep; addXP(3, true); }
+  if(rep >= TRACE_REPS){ finishTraceStep(step); return; }
+  showSparkles('traceSparkles');
+  sfxRight();
+  setTraceMsg(traceRepMsg(rep), 'ok');
+  var stage = $('traceStage'); if(stage) stage.classList.add('step-done');
+  updateBar();
+  curTimer(function(){
+    if(!sess || !sess.cur || sess.cur.step !== step || st.done) return;
+    var s2 = $('traceStage'); if(s2) s2.classList.remove('step-done');
+    startTraceRep(step);
+  }, 950);
 }
 function setTraceMsg(text, cls){
   if(sess && sess.cur && sess.cur.step && sess.cur.step.st){ sess.cur.step.st.msg = text; sess.cur.step.st.msgCls = cls || ''; }
   var el = $('traceMsg'); if(el){ el.textContent = text; el.className = 'trace-msg' + (cls ? ' ' + cls : ''); }
 }
-function finishTraceStep(step, skipped){
+function finishTraceStep(step){
   var st = ensureSt(step); if(st.done) return;
-  st.done = true; st.skipped = !!skipped;
-  var stage = $('traceStage'); if(stage) stage.classList.add('done');
-  var cnt = $('traceCount');
-  if(skipped){
-    try{ if(sess.cur && sess.cur.writer){ sess.cur.writer.cancelQuiz(); sess.cur.writer.showCharacter({duration:150}); } }catch(e){}
-    if(cnt) cnt.textContent = '전체 글자 보기';
-    setTraceMsg('괜찮아요! 글자를 보며 필순을 눈에 익혔어요. 다음에 다시 써 봐요.', '');
-  } else {
-    if(cnt) cnt.textContent = '✓ ' + st.n + ' / ' + st.n + '획';
-    setTraceMsg('반짝! 다 썼어요! ‘' + step.char + '’ 완성! 👏', 'ok');
-    showSparkles('traceSparkles');
-    sfxDone();
-    if(!st.rewarded){ st.rewarded = true; addXP(15, true); }
-    var h = findHanja(DATA.lessons[step.l], step.char);
-    curTimer(function(){ speak(h.hun + ' ' + h.eum, RATE_MAIN, null); }, 260);
-  }
+  st.done = true; st.skipped = false; st.rep = TRACE_REPS; st.strokes = st.n;
+  var stage = $('traceStage'); if(stage){ stage.classList.add('done'); stage.classList.remove('faint'); stage.classList.remove('noguide'); stage.classList.remove('step-done'); }
+  var ce = $('traceCount'); if(ce) ce.textContent = '✓ ' + st.n + ' / ' + st.n + '획';
+  setTraceMsg(traceRepMsg(TRACE_REPS), 'ok');
+  updateRepHead(step);
+  showSparkles('traceSparkles');
+  sfxDone();
+  var h = findHanja(DATA.lessons[step.l], step.char);
+  curTimer(function(){ speak(h.hun + ' ' + h.eum, RATE_MAIN, null); }, 260);
   updateBar();
 }
 
@@ -2062,7 +2236,8 @@ function canAdvance(step){
   var st = ensureSt(step);
   switch(step.type){
     case 'concept': case 'idiomStory': case 'review': case 'play': return !!st.listened;
-    case 'meet': case 'idiomMean': case 'wordIntro': case 'primer': return true;
+    case 'meet': return meetWatched(step, st);
+    case 'idiomMean': case 'wordIntro': case 'primer': return true;
     case 'check': case 'lcheck': return !!st.revealed;
     case 'hanjaQuiz': case 'textbookQuiz': return !!st.solved;
     case 'block': return !!st.solved;
@@ -2082,14 +2257,17 @@ function updateBar(){
   var gate = isReadGateStep(step);
   switch(step.type){
     case 'concept': case 'idiomStory': case 'review': case 'play': label = can ? '알겠어요 ▶' : '🔊 먼저 듣기를 눌러 끝까지 읽어 보세요'; break;
-    case 'meet': case 'idiomMean': case 'wordIntro': case 'primer': label = '알겠어요 ▶'; break;
+    case 'meet': label = can ? '알겠어요 ▶' : '👀 필순을 끝까지 보면 넘어가요'; break;
+    case 'idiomMean': case 'wordIntro': case 'primer': label = '알겠어요 ▶'; break;
     case 'check': case 'lcheck': label = can ? '다음 ▶' : '정답을 본 다음에 다음으로'; break;
     case 'hanjaQuiz': case 'textbookQuiz': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '보기를 골라 봐요'; break;
     case 'block': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '타일을 순서대로 눌러 봐요'; break;
-    case 'trace': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '따라 쓰면 다음으로 넘어가요'; break;
+    case 'trace': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : ('✍️ ' + (st.rep || 0) + '/5 완료 · ' + (TRACE_REPS - (st.rep || 0)) + '번 더 써요'); break;
     case 'match': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '짝을 모두 찾아 봐요'; break;
   }
-  var cls = 'gbtn primary' + (gate && can ? ' open' : '');
+  // v3.1: 듣기 게이트 + 만남 카드 필순 게이트 + 따라 쓰기 5회 게이트는 열리면 초록 버튼
+  var openable = gate || step.type === 'meet' || step.type === 'trace';
+  var cls = 'gbtn primary' + (openable && can ? ' open' : '');
   bar.innerHTML = '<button class="' + cls + '" data-act="s:next"' + (can ? '' : ' disabled') + '>' + label + '</button>';
 }
 
@@ -2204,10 +2382,9 @@ function onTraceHint(){
   setTraceMsg('반짝! 노란색 획을 따라 그려 봐요.', '');
 }
 function onTraceSkip(){
+  // v3.1: 세션 따라 쓰기는 건너뛰기 없음 — 5회를 다 써야 다음으로 넘어간다
   if(!sess || !sess.cur || sess.cur.step.type !== 'trace') return;
-  var step = sess.cur.step; var st = ensureSt(step);
-  if(st.done) return;
-  finishTraceStep(step, true);
+  toast('건너뛸 수 없어요! 5번 다 써 볼까요? ✏️');
 }
 function onSessionNext(){
   if(!sess || sess.finished || !sess.cur) return;
@@ -2648,13 +2825,13 @@ function closeModal(){
 function guideModal(){
   openModal(
     '<h2>🧭 학습 안내</h2>' +
-    '<p><b>여준이 한문 1호선 v3</b>는 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요. <b>안 배운 한자는 절대 퀴즈에 나오지 않아요!</b></p>' +
-    '<h3>세션은 이 순서로 흘러요 (상단 배지로 현재 단계를 보여 줘요)</h3>' +
+    '<p><b>여준이 한문 1호선 v3.1</b>은 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요. <b>안 배운 한자는 절대 퀴즈에 나오지 않아요!</b></p>' +
+    '<h3>한 글자 패키지로 배워요 (상단 배지로 현재 단계를 보여 줘요)</h3>' +
     '<ol>' +
-      '<li><b>① 1단계 · 눈도장 찍기 (👀 먼저 배워요)</b>: 개념 카드(끝까지 듣기)와 <b>👀 만남 카드</b>. 오늘의 한자를 2~3글자씩 묶어 1글자씩 크게 만나요: 한자·미니 필순 자동 재생·소리(0.82x·0.62x)·뜻과 이야기·쓰이는 곳. 따라쓰기는 아직 안 해요.</li>' +
-      '<li><b>② 2단계 · 눈으로 반복 익히기 (🎮 반복해서 눈에 익혀요)</b>: 방금 배운 글자만으로 <b>한자→훈·음</b>, <b>훈·음→한자</b>, <b>짝 맞추기</b>를 2~3번 반복하고, 배운 글자로 만든 <b>단어·성어</b>는 글자 풀이를 먼저 본 뒤 블록으로 조립해요. 교과서 확인 퀴즈도 이 단계에 나와요(보기까지 전부 배운 것만!).</li>' +
-      '<li><b>③ 3단계 · 마지막에 손으로 쓰기 (✍️ 이제 써 볼까요?)</b>: 눈으로 다 익힌 맨 마지막에만 오늘의 핵심 한자 2~3자를 손가락으로 따라 써요. 💡 다음 획 힌트·⏭ 다음으로가 항상 있어요.</li>' +
-      '<li>틀려도 빨간 X·감점·타이머·하트가 없어요. 2~3문제 뒤에 <b>같은 문제를 다시 만나</b> 맞혀 보면 돼요(다시 만난 문제도 2단계 안에만 나와요).</li>' +
+      '<li><b>① 만남 카드 · 눈도장 찍기 (👀 먼저 배워요)</b>: 한자를 1글자씩 크게 만나요. <b>큰 칸에서 필순이 저절로 1번 그려져요</b>(끝까지 보면 ‘알겠어요’가 열려요 · ↻ 다시 보기도 있어요). 소리(0.82x·0.62x)·뜻과 이야기·쓰이는 곳도 함께 보고, 이미 본 글자는 다시 만나면 바로 열려요.</li>' +
+      '<li><b>② 바로 이어서 5회 따라 쓰기 (✍️ 5회 챌린지)</b>: 만남 카드 바로 뒤에 손가락으로 <b>5번</b> 따라 써요. 1~2회차는 진한 가이드선 + 첫 획 힌트, 3~4회차는 연한 가이드선, 5회차는 가이드선 없이 십자선만! 막히면 💡 다음 획 힌트를 누르면 돼요. <b>5/5를 채워야 ‘다음 ▶’이 열려요</b>(건너뛰기 없음).</li>' +
+      '<li><b>③ 눈으로 반복 익히기 (🎮 반복해서 눈에 익혀요)</b>: 2~3글자 패키지가 모이면 방금 배운 글자만으로 <b>한자→훈·음</b>, <b>훈·음→한자</b>, <b>짝 맞추기</b>를 반복하고, 배운 글자로 만든 <b>단어·성어</b>는 글자 풀이를 먼저 본 뒤 블록으로 조립해요. 교과서 확인 퀴즈도 이 단계에 나와요(보기까지 전부 배운 것만!).</li>' +
+      '<li>틀려도 빨간 X·감점·타이머·하트가 없어요. 2~3문제 뒤에 <b>같은 문제를 다시 만나</b> 맞혀 보면 돼요.</li>' +
       '<li>한 번에 못 맞힌 한자는 <b>🔁 헷갈린 한자 복습</b>에 자동으로 모여요. 홈에서 한 번에 다시 시작할 수 있어요.</li>' +
       '<li>Day를 마치면 도장이 <b>자동으로</b> 찍혀요. 종이 워크북을 했거나 엄마가 확인해 준 날은 <b>🎫 40일 도장판</b>에서 칸을 눌러 <b>수동 도장</b>(✋)을 찍어요.</li>' +
     '</ol>' +
@@ -2692,7 +2869,7 @@ function settingsModal(){
     '<button class="btn warm" style="width:100%;margin-top:8px" data-act="restore:apply">복원하기</button>' +
     '<h3>처음부터</h3>' +
     '<button class="btn ghost danger" style="width:100%" data-act="reset:all">전체 초기화 (도장·연습 기록·복습함 모두 지움)</button>' +
-    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v3 (3단계 눈도장→눈 반복→쓰기 · 안 배운 한자 출제 0건 · 2026-12-25)</p>' +
+    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v3.1 (한 글자 패키지: 필순 자동재생 → 5회 따라 쓰기 → 눈 반복 · 안 배운 한자 출제 0건 · 2026-12-25)</p>' +
     '<button class="btn primary big close" data-act="modal:close">닫기</button>'
   );
 }
@@ -2732,7 +2909,7 @@ function applyRestore(){
   if(!ok) return;
   stampState = {v:1, stamps: st.stamps || {}};
   saveStamp();
-  if(pg && typeof pg === 'object'){ progState = {v:1, perf: pg.perf || {journal:0, formation:0}, lastDayDone: pg.lastDayDone || null, xp: (typeof pg.xp === 'number' ? pg.xp : 0)}; saveProg(); }
+  if(pg && typeof pg === 'object'){ progState = {v:1, perf: pg.perf || {journal:0, formation:0}, lastDayDone: pg.lastDayDone || null, xp: (typeof pg.xp === 'number' ? pg.xp : 0), metSeen: (pg.metSeen && typeof pg.metSeen === 'object') ? pg.metSeen : {}}; saveProg(); }
   if(obj.srs && obj.srs.chars && typeof obj.srs.chars === 'object'){ srsState = {v:2, chars: obj.srs.chars, updated: new Date().toISOString()}; saveSrs(); }
   closeModal();
   if(curView === 'home') renderHome();
@@ -2746,7 +2923,7 @@ function resetAll(){
   try{ ok = window.confirm('도장과 연습 기록, 복습함을 모두 지울까요? 되돌릴 수 없어요.'); }catch(e){ ok = true; }
   if(!ok) return;
   stampState = {v:1, stamps:{}};
-  progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0};
+  progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}};
   srsState = {v:2, chars:{}, updated:null};
   saveStamp(); saveProg(); saveSrs();
   closeModal();
@@ -2788,6 +2965,7 @@ document.addEventListener('click', function(e){
     case 'map:subq': startSubq(); break;
     case 's:exit': sessionExit(); break;
     case 's:next': onSessionNext(); break;
+    case 'meet:replay': onMeetReplay(); break;
     case 's:stroke': { if(sess && sess.cur){ var ch = sess.cur.step.char || ''; if(ch) openStrokeSheet(ch, t.getAttribute('data-mode') || 'anim', {list:DICT_LIST}); else toast('이 카드에서는 한자를 고를 수 없어요'); } break; }
     case 's:strokechar': { var cch = t.getAttribute('data-char'); if(cch) openStrokeSheet(cch, t.getAttribute('data-mode') || 'anim', {list:DICT_LIST}); break; }
     case 'say': {
@@ -2857,8 +3035,16 @@ if('serviceWorker' in navigator && /^https?:/.test(location.protocol) && locatio
 function auditV3All(){
   ensureSeen();
   var res = {
-    version: 'v3',
+    version: 'v3.1',
     unseen_distractor_count: 0,
+    write_before_meet_count: 0,
+    write_before_meet_detail: [],
+    meet_without_trace_count: 0,
+    meet_without_trace_detail: [],
+    high_stroke_meet_detail: [],
+    // v3 규칙 '따라쓰기는 눈 인식 퀴즈 뒤'는 v3.1 '한 글자 패키지(만남 → 바로 5회 따라쓰기)'로 대체됨.
+    // 아래 legacy 값은 참고용(패키지 순서상 구조적으로 >0)이고 위반 집계(violation_count)에는 넣지 않는다.
+    legacy_write_before_recognize_count: 0,
     write_before_recognize_count: 0,
     unseen_detail: [],
     write_detail: [],
@@ -2878,15 +3064,12 @@ function auditV3All(){
   for(var day = 1; day <= DATA.days.length; day++){
     var d = DATA.days[day-1];
     var q = buildDayQueue(day);
-    var sawPhase3 = false;
     var todayHanja = d.items.filter(function(it){ return it.k === 'hanja'; }).map(function(it){ return it.c; });
     var expo = {};
     todayHanja.forEach(function(c){ expo[c] = {a:0, b:0, match:0}; });
     var dayStat = {day:day, steps:q.length, phase1:0, phase2:0, phase3:0, traces:[], primers:[], quiz:(d.quiz||[]).length, replaced:0, dropped:0, meets:0, blocks:0};
-    q.forEach(function(step){
+    q.forEach(function(step, qi){
       if(step.phase === 1) dayStat.phase1++; else if(step.phase === 2) dayStat.phase2++; else if(step.phase === 3) dayStat.phase3++;
-      if(step.phase === 3) sawPhase3 = true;
-      else if(sawPhase3){ res.phase_detail.push({day:day, step:step.type, msg:'3단계 뒤에 1·2단계 카드'}); }
       if(!step.phase) res.phase_detail.push({day:day, step:step.type, msg:'phase 없음'});
       switch(step.type){
         case 'concept': {
@@ -2980,11 +3163,25 @@ function auditV3All(){
         }
         case 'trace': {
           dayStat.traces.push(step.char);
+          // v3.1 패키지 규칙: 따라쓰기는 반드시 같은 글자의 만남 카드 '바로 뒤'에 온다
+          var pv = qi > 0 ? q[qi - 1] : null;
+          if(!(pv && pv.type === 'meet' && pv.char === step.char)) res.write_before_meet_detail.push({day:day, char:step.char, prev: pv ? pv.type : null, msg:'따라쓰기가 같은 글자 만남 카드 바로 뒤가 아님'});
+          if(!taught[step.char]) res.target_detail.push({day:day, step:'trace', c:step.char, msg:'만남 없이 따라쓰기'});
           if(!(taught[step.char] && recognized[step.char])) res.write_detail.push({day:day, char:step.char, taught:!!taught[step.char], recognized:!!recognized[step.char]});
           break;
         }
       }
     });
+    // 만남 카드가 한 글자 패키지로 완결되는지: 따라쓰기 가능(필순 데이터·13획 이하) 글자는 바로 뒤에 trace가 있어야 한다
+    for(var qi2 = 0; qi2 < q.length; qi2++){
+      var ms = q[qi2];
+      if(ms.type !== 'meet') continue;
+      if(traceEligible(ms.char)){
+        if(!(q[qi2 + 1] && q[qi2 + 1].type === 'trace' && q[qi2 + 1].char === ms.char)) res.meet_without_trace_detail.push({day:day, char:ms.char, msg:'만남 카드 바로 뒤에 따라쓰기 없음'});
+      } else {
+        res.high_stroke_meet_detail.push({day:day, char:ms.char, strokes: strokeCount(ms.char)});
+      }
+    }
     todayHanja.forEach(function(c){
       var e = expo[c] || {};
       if(!(e.a >= 1 && e.b >= 1) || ((e.a || 0) + (e.b || 0) + (e.match || 0)) < 3) res.exposure_fail.push({day:day, char:c, a:e.a||0, b:e.b||0, match:e.match||0});
@@ -2992,12 +3189,17 @@ function auditV3All(){
     res.days.push(dayStat);
   }
   res.unseen_distractor_count = res.unseen_detail.length;
+  res.write_before_meet_count = res.write_before_meet_detail.length;
+  res.meet_without_trace_count = res.meet_without_trace_detail.length;
+  res.legacy_write_before_recognize_count = res.write_detail.length;
   res.write_before_recognize_count = res.write_detail.length;
   res.concept_violation_count = res.concept_detail.length;
   res.phase_order_violation_count = res.phase_detail.length;
   res.target_unseen_count = res.target_detail.length;
   res.exposure_fail_count = res.exposure_fail.length;
   res.short_option_quiz_count = res.short_option_quiz.length;
+  // v3.1 감사 위반 합계 (legacy write_before_recognize는 제외 — 새 패키지 규칙으로 대체됨)
+  res.violation_count = res.unseen_distractor_count + res.write_before_meet_count + res.meet_without_trace_count + res.concept_violation_count + res.phase_order_violation_count + res.target_unseen_count + res.exposure_fail_count + res.short_option_quiz_count;
 
   var dayWordItems = []; var dayIdiomItems = {};
   DATA.days.forEach(function(dd){ dd.items.forEach(function(it){ if(it.k === 'word') dayWordItems.push(it.w); else if(it.k === 'idiom') dayIdiomItems[it.w] = 1; }); });
@@ -3012,6 +3214,10 @@ function auditV3All(){
     idiomCount: Object.keys(dayIdiomItems).length, idiomBlocks: idiomBlocks, missingIdioms: missingIdioms,
     textbookQuizQuestions: quizCount,
     traceSteps: res.days.reduce(function(a, x){ return a + x.traces.length; }, 0),
+    traceRequiredReps: TRACE_REPS,
+    totalWritesRequired: res.days.reduce(function(a, x){ return a + x.traces.length; }, 0) * TRACE_REPS,
+    meetsTotal: res.days.reduce(function(a, x){ return a + x.meets; }, 0),
+    meetsWithoutTraceHighStroke: res.high_stroke_meet_detail.length,
     daysMissingPhase: res.days.filter(function(x){ return !(x.phase1 > 0 && x.phase2 > 0 && x.phase3 > 0); }).map(function(x){ return x.day; })
   };
   return res;
@@ -3032,7 +3238,8 @@ window.__hanmunTest = {
     var out = {type: step.type, uid: step.uid, retry: !!step.retry, retryCount: step.retryCount || 0, solved: !!st.solved, revealed: !!st.revealed, done: !!st.done, skipped: !!st.skipped, wrongCount: st.wrongCount || 0, retryScheduled: !!st._retryScheduled};
     if(step.type === 'hanjaQuiz' || step.type === 'textbookQuiz'){ var info = getQuizInfo(step); out.answer = info.answer; out.options = info.options; }
     if(step.type === 'block'){ var v = blockVocab(step); out.word = v.word; out.pool = st.pool ? st.pool.map(function(t){ return t.ch; }) : null; out.placed = st.placed || []; out.hintTile = st.hintTile; }
-    if(step.type === 'trace'){ out.char = step.char; out.n = st.n; out.strokes = st.strokes || 0; out.msg = st.msg || ''; }
+    if(step.type === 'trace'){ out.char = step.char; out.n = st.n; out.strokes = st.strokes || 0; out.msg = st.msg || ''; out.rep = st.rep || 0; out.writerRep = st.writerRep || 0; out.xpReps = st.xpReps || 0; }
+    if(step.type === 'meet'){ out.meetDone = !!st.meetDone; out.meetWatched = meetWatched(step, st); }
     if(step.type === 'match'){ out.pairs = step.pairs; out.matched = st.matched ? Object.keys(st.matched) : []; }
     if(step.type === 'meet' || step.type === 'hanjaQuiz' || step.type === 'trace') out.char = out.char || step.char;
     return out;
@@ -3044,7 +3251,22 @@ window.__hanmunTest = {
   switchSheetMode: switchSheetMode,
   getSheet: function(){ return sheetS ? {char:sheetS.char, mode:sheetS.mode, n:sheetS.n, done:sheetS.done, skipped:sheetS.skipped, strokes:sheetS.strokes, speed:sheetS.speed, idx:sheetS.idx, hasWriter: !!sheetS.writer, msg:sheetS.msg, writerPos: sheetS.writer ? currentStrokeIndex(sheetS.writer) : -1} : null; },
   getSheetWriter: function(){ return sheetS ? sheetS.writer : null; },
-  getWriter: function(){ return sess && sess.cur ? sess.cur.writer : null; },
+  getWriter: function(){ return sess && sess.cur ? (sess.cur.writer || sess.cur.meetWriter || null) : null; },
+  getMeetInfo: function(){
+    if(!sess || !sess.cur || sess.cur.step.type !== 'meet') return null;
+    var step = sess.cur.step, st = ensureSt(step);
+    var c = $('meetCount'), r = $('meetReplay'), h = $('meetHint'), b = $('gbar') ? $('gbar').querySelector('button') : null;
+    return {char: step.char, n: strokeCount(step.char), count: c ? c.textContent : null, hint: h ? h.textContent : null, replayDisabled: r ? r.disabled : null, done: !!st.meetDone, watched: meetWatched(step, st), bar: b ? {text:b.textContent, disabled:b.disabled, cls:b.className} : null};
+  },
+  getTraceInfo: function(){
+    if(!sess || !sess.cur || sess.cur.step.type !== 'trace') return null;
+    var step = sess.cur.step, st = ensureSt(step);
+    var dots = document.querySelectorAll('#repDots .rep-dot'), arr = [];
+    for(var i=0;i<dots.length;i++) arr.push(dots[i].textContent + '|' + dots[i].className);
+    var b = $('gbar') ? $('gbar').querySelector('button') : null;
+    return {char: step.char, n: st.n, rep: st.rep || 0, done: !!st.done, repTitle: $('repTitle') ? $('repTitle').textContent : null, dots: arr, count: $('traceCount') ? $('traceCount').textContent : null, msg: $('traceMsg') ? $('traceMsg').textContent : null, hasSkip: !!document.querySelector('[data-act="trace:skip"]'), guide: $('guideLine') ? $('guideLine').textContent : null, writerRep: st.writerRep || 0, bar: b ? {text:b.textContent, disabled:b.disabled, cls:b.className} : null};
+  },
+  meetReplay: onMeetReplay,
   dictCount: function(){ return DICT_LIST.length; },
   dictByStation: function(){ return DICT_BY_STATION; },
   strokeDataCount: function(){ var n = 0; DICT_LIST.forEach(function(c){ if(HZ[c]) n++; }); return n; },
@@ -3053,7 +3275,7 @@ window.__hanmunTest = {
   goHome: goHome,
   goDict: function(){ go('dict'); },
   addSrsTest: function(c){ addSrsChar(c); },
-  resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0}; srsState = {v:2, chars:{}, updated:null}; saveStamp(); saveProg(); saveSrs(); },
+  resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0, metSeen:{}}; srsState = {v:2, chars:{}, updated:null}; saveStamp(); saveProg(); saveSrs(); },
   traceHintText: traceHintText,
   HZ: HZ,
   CHAR_INDEX: CHAR_INDEX,
