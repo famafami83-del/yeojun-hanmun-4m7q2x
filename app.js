@@ -1,0 +1,2243 @@
+(function(){
+'use strict';
+
+/* ---------- error capture (검증용 — 화면에는 아무것도 안 보임) ---------- */
+window.__appErrors = [];
+window.addEventListener('error', function(e){ window.__appErrors.push(String((e && e.message) || e)); });
+window.addEventListener('unhandledrejection', function(e){ window.__appErrors.push('rejection: ' + String(e && e.reason)); });
+
+var DATA = window.HANMUN_DATA;
+var HZ = window.HANZI_DATA || {};
+var HZ_META = window.HANZI_META || {};
+var HAS_HZ = (typeof HanziWriter !== 'undefined');
+
+/* ---------- storage keys (v1 호환) ---------- */
+var K_STAMP = 'yeojun_hanmun_stamp40_v1';
+var K_PROG  = 'yeojun_hanmun_progress_v1';
+var K_SRS   = 'yeojun_hanmun_srs_v2';
+var MS = [10,20,30,40];
+var MS_ICON = {10:'🥉',20:'🥈',30:'🥇',40:'🏆'};
+var VIEW_IDS = {home:'viewHome', session:'viewSession', dict:'viewDict', stamp:'viewStamp', map:'viewMap', perf:'viewPerf', subq:'viewSubq'};
+
+/* ---------- tiny utils ---------- */
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function pad2(n){ return (n < 10 ? '0' : '') + n; }
+function dateStr(d){ return d.getFullYear() + '-' + pad2(d.getMonth()+1) + '-' + pad2(d.getDate()); }
+function todayStr(){ return dateStr(new Date()); }
+function shortDate(s){ if(!s) return ''; var p = String(s).split('-'); return p.length === 3 ? (parseInt(p[1],10) + '/' + parseInt(p[2],10)) : s; }
+function shuffle(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; } return a; }
+function loadJSON(k, def){ try{ var s = localStorage.getItem(k); return s ? JSON.parse(s) : def; }catch(e){ return def; } }
+function saveJSON(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+function dayData(n){ return DATA.days[n-1]; }
+function stationOfDay(n){ return DATA.stations[Math.floor((n-1)/10)]; }
+function unitTitle(u){ return DATA.units[u] ? DATA.units[u].title : ''; }
+function findHanja(l, ch){
+  if(l && l.hanja){ for(var i=0;i<l.hanja.length;i++){ if(l.hanja[i].char === ch) return l.hanja[i]; } }
+  return CHAR_INDEX[ch] || {char:ch, hun:'', eum:'', strokes:0, principle:null, psrc:'', note:'', words:[]};
+}
+function findVocab(l, w){
+  if(l && l.vocab){ for(var i=0;i<l.vocab.length;i++){ if(l.vocab[i].word === w) return l.vocab[i]; } }
+  return {word:w, reading:'', meaning:'', structure:null, ssrc:'', kind:'', inner:null, origin:'', example:''};
+}
+function strokeCount(c){ return (HZ[c] && HZ[c].strokes) ? HZ[c].strokes.length : 0; }
+
+/* ---------- state ---------- */
+var stampState = loadJSON(K_STAMP, {v:1, stamps:{}});
+if(!stampState || typeof stampState !== 'object') stampState = {v:1, stamps:{}};
+if(!stampState.stamps || typeof stampState.stamps !== 'object') stampState.stamps = {};
+var progState = loadJSON(K_PROG, {v:1, perf:{journal:0, formation:0}, lastDayDone:null});
+if(!progState || typeof progState !== 'object') progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null};
+if(!progState.perf) progState.perf = {journal:0, formation:0};
+if(typeof progState.xp !== 'number') progState.xp = 0;
+var srsState = loadJSON(K_SRS, {v:2, chars:{}, updated:null});
+if(!srsState || typeof srsState !== 'object') srsState = {v:2, chars:{}, updated:null};
+if(!srsState.chars || typeof srsState.chars !== 'object') srsState.chars = {};
+if(typeof srsState.v !== 'number') srsState.v = 2;
+
+function saveStamp(){ saveJSON(K_STAMP, stampState); }
+function saveProg(){ saveJSON(K_PROG, progState); }
+function saveSrs(){ srsState.updated = new Date().toISOString(); saveJSON(K_SRS, srsState); }
+function srsCount(){ return Object.keys(srsState.chars).length; }
+
+function stampOf(day){ return stampState.stamps[String(day)] || null; }
+function isAuto(day){ var s = stampOf(day); return !!(s && s.auto); }
+function isManual(day){ var s = stampOf(day); return !!(s && s.manual); }
+function isStamped(day){ var s = stampOf(day); return !!(s && (s.auto || s.manual)); }
+function stampedCount(){ var c = 0; for(var d = 1; d <= 40; d++) if(isStamped(d)) c++; return c; }
+function nextDay(){ for(var d = 1; d <= 40; d++) if(!isStamped(d)) return d; return null; }
+function streak(){
+  var dates = {};
+  Object.keys(stampState.stamps).forEach(function(k){ var s = stampState.stamps[k]; if(!s) return; if(s.auto) dates[s.auto] = 1; if(s.manual) dates[s.manual] = 1; });
+  var d = new Date(); var c = 0;
+  if(!dates[dateStr(d)]) d.setDate(d.getDate() - 1);
+  while(dates[dateStr(d)]){ c++; d.setDate(d.getDate() - 1); }
+  return c;
+}
+function milestoneText(m){
+  if(m === 10) return '🎉 10일 달성! 다음 20일까지 10일 남았어요!';
+  if(m === 20) return '🥈 20일 달성! 다음 30일까지 10일 남았어요!';
+  if(m === 30) return '🥇 30일 달성! 이제 40일까지 10일!';
+  return '🏆 40일 완주! 여준이 한문 1호선 종점에 도착했어요!';
+}
+function autoStamp(day){
+  var before = stampedCount();
+  var s = stampState.stamps[String(day)] || {};
+  var added = !s.auto;
+  if(added){ s.auto = todayStr(); stampState.stamps[String(day)] = s; saveStamp(); }
+  var after = stampedCount();
+  var ms = null;
+  MS.forEach(function(m){ if(!ms && before < m && after >= m) ms = m; });
+  progState.lastDayDone = day; saveProg();
+  return {added: added, milestone: ms};
+}
+
+/* ---------- char index / dict ---------- */
+var CHAR_INDEX = {};
+var DICT_BY_STATION = {1:[],2:[],3:[],4:[]};
+var DICT_LIST = [];
+(function buildIndex(){
+  DATA.stations.forEach(function(st){
+    Object.keys(DATA.lessons).forEach(function(lid){
+      var l = DATA.lessons[lid];
+      if(l.unit !== st.unit) return;
+      (l.hanja || []).forEach(function(h){
+        if(CHAR_INDEX[h.char]) return;
+        CHAR_INDEX[h.char] = {char:h.char, hun:h.hun, eum:h.eum, strokes:h.strokes, principle:h.principle, psrc:h.psrc, note:h.note, words:h.words||[], lesson:lid, unit:l.unit, station:st.id};
+        DICT_BY_STATION[st.id].push(h.char);
+        DICT_LIST.push(h.char);
+      });
+    });
+  });
+})();
+
+/* ---------- glyph similarity (비슷한 글자 보기) ---------- */
+var SIG_CACHE = {};
+function glyphSig(c){
+  if(SIG_CACHE.hasOwnProperty(c)) return SIG_CACHE[c];
+  var d = HZ[c];
+  if(!d || !d.medians){ SIG_CACHE[c] = null; return null; }
+  var g = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+  d.medians.forEach(function(med){
+    if(!med || !med.length) return;
+    var stepN = Math.max(1, Math.floor(med.length / 4));
+    for(var i=0;i<med.length;i+=stepN){
+      var p = med[i];
+      var x = Math.max(0, Math.min(3, Math.floor(p[0]/256)));
+      var y = Math.max(0, Math.min(3, Math.floor(p[1]/256)));
+      g[y*4+x] += 1;
+    }
+  });
+  var norm = 0; for(var k=0;k<16;k++) norm += g[k]*g[k];
+  norm = Math.sqrt(norm) || 1;
+  var sig = g.map(function(v){ return v/norm; });
+  SIG_CACHE[c] = sig; return sig;
+}
+function glyphSim(a, b){
+  var sa = glyphSig(a), sb = glyphSig(b);
+  if(!sa || !sb) return 0;
+  var dot = 0; for(var i=0;i<16;i++) dot += sa[i]*sb[i];
+  return dot;
+}
+function pickDistractors(ch, k){
+  var base = CHAR_INDEX[ch]; if(!base) return [];
+  var out = [], used = {};
+  used[base.hun + ' ' + base.eum] = 1;
+  var cands = DICT_LIST.filter(function(c){ return c !== ch && CHAR_INDEX[c]; }).map(function(c){
+    var h = CHAR_INDEX[c];
+    var sc = glyphSim(ch, c) * 10;
+    if(h.unit === base.unit) sc += 0.35;
+    if(Math.abs(h.strokes - base.strokes) <= 1) sc += 0.25;
+    sc += Math.random() * 0.08;
+    return {c:c, sc:sc};
+  });
+  cands.sort(function(a,b){ return b.sc - a.sc; });
+  for(var i=0;i<cands.length && out.length<k;i++){
+    var h = CHAR_INDEX[cands[i].c];
+    var label = h.hun + ' ' + h.eum;
+    if(used[label]) continue;
+    if(h.hun === base.hun && h.eum === base.eum) continue;
+    used[label] = 1; out.push(cands[i].c);
+  }
+  return out;
+}
+
+/* ---------- toast ---------- */
+var toastTimer = null;
+function toast(msg){
+  var t = $('toast'); if(!t) return; t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove('show'); setTimeout(function(){ if(!t.classList.contains('show')) t.textContent = ''; }, 240); }, 2200);
+}
+
+/* ---------- speech (TTS ko-KR, 1.0x / 0.7x) ---------- */
+var readingEls = [];
+function clearReading(){ readingEls.forEach(function(el){ if(el) el.classList.remove('reading'); }); readingEls = []; }
+function getKoVoice(){
+  try{
+    var vs = window.speechSynthesis.getVoices() || [];
+    for(var i=0;i<vs.length;i++){ if(/^ko[-_]KR/i.test(vs[i].lang)) return vs[i]; }
+    for(var j=0;j<vs.length;j++){ if(/^ko/i.test(vs[j].lang)) return vs[j]; }
+  }catch(e){}
+  return null;
+}
+function speak(text, rate, el){
+  if(!text) return;
+  if(!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance){ toast('이 기기에서는 소리가 지원되지 않아요'); return; }
+  try{
+    window.speechSynthesis.cancel();
+    clearReading();
+    var u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ko-KR';
+    var v = getKoVoice(); if(v) u.voice = v;
+    u.rate = rate || 1; u.pitch = 1;
+    if(el){ el.classList.add('reading'); readingEls.push(el); }
+    u.onend = clearReading; u.onerror = clearReading;
+    window.speechSynthesis.speak(u);
+  }catch(e){ clearReading(); }
+}
+
+/* ---------- SFX (성공 소리만! 오답 효과음 없음) ---------- */
+var audioCtx = null;
+function getAC(){
+  try{
+    if(!audioCtx){ var AC = window.AudioContext || window.webkitAudioContext; if(!AC) return null; audioCtx = new AC(); }
+    if(audioCtx.state === 'suspended'){ try{ audioCtx.resume(); }catch(e){} }
+    return audioCtx;
+  }catch(e){ return null; }
+}
+function tone(freq, startAt, dur, type, vol){
+  var ac = getAC(); if(!ac) return;
+  try{
+    var o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    var t0 = ac.currentTime + (startAt || 0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol || 0.08, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t0); o.stop(t0 + dur + 0.03);
+  }catch(e){}
+}
+function sfxTick(){ tone(660, 0, 0.09, 'sine', 0.05); }
+function sfxRight(){ tone(660, 0, 0.12, 'sine', 0.07); tone(880, 0.09, 0.16, 'sine', 0.07); }
+function sfxDone(){ tone(523, 0, 0.13, 'sine', 0.07); tone(659, 0.1, 0.13, 'sine', 0.07); tone(784, 0.2, 0.14, 'sine', 0.08); tone(1046, 0.32, 0.24, 'sine', 0.08); }
+
+/* ---------- view manager ---------- */
+var curView = 'home';
+var navStack = [];
+var SAY = null;
+var sess = null, perfS = null, subS = null, restQ = null;
+
+function setView(view, opts){
+  opts = opts || {};
+  if(!opts.noPush && curView !== view) navStack.push(curView);
+  curView = view;
+  Object.keys(VIEW_IDS).forEach(function(k){ var el = $(VIEW_IDS[k]); if(el) el.classList.toggle('active', k === view); });
+  var live = (view === 'session' && sess && !sess.finished);
+  document.body.classList.toggle('in-session', !!live);
+  if(!live && $('gbar')) $('gbar').innerHTML = '';
+  window.scrollTo(0, 0);
+  if(view === 'home') renderHome();
+  if(view === 'dict') renderDict();
+  if(view === 'stamp') renderStamp();
+  if(view === 'map') renderMap();
+  if(view === 'perf'){ if(perfS) renderPerfSession(); else renderPerfMenu(); }
+  if(view === 'subq') renderSubq();
+}
+function go(view, opts){ setView(view, opts); }
+function goBack(){ var prev = navStack.pop() || 'home'; setView(prev, {noPush:true}); }
+function goHome(){
+  stopSession();
+  navStack = []; perfS = null; subS = null;
+  document.body.classList.remove('in-session');
+  setView('home', {noPush:true});
+}
+function stopSession(){
+  if(sess){
+    clearCurTimers();
+    destroyCurWriter();
+    if(sess.cur && sess.cur.mini){ try{ sess.cur.mini.cancelQuiz(); }catch(e){} }
+  }
+  sess = null;
+  document.body.classList.remove('in-session');
+  if($('gbar')) $('gbar').innerHTML = '';
+}
+
+/* ---------- HOME ---------- */
+function renderHome(){
+  var d = nextDay();
+  var cnt = stampedCount(); var st = streak(); var rv = srsCount(); var xp = progState.xp || 0;
+  var kicker, title, sub, btnAct, btnData, btnText;
+  if(d){
+    var dd = dayData(d); var s = stationOfDay(d);
+    kicker = s.no + ' ' + s.name + ' · Day ' + d;
+    title = dd.title;
+    sub = '게임 세션 · 필순 따라쓰기 · 10~15분 컷';
+    btnAct = 'home:start'; btnData = ' data-day="' + d + '"';
+    btnText = 'Day ' + d + ' 시작하기 ▶';
+  } else {
+    kicker = '🏆 40일 완주!';
+    title = '여준이 한문 1호선 종점 도착!';
+    sub = '다시 보고 싶은 Day는 전체 노선도에서 고를 수 있어요.';
+    btnAct = 'nav:map'; btnData = '';
+    btnText = '🚇 전체 노선도 보기';
+  }
+  $('viewHome').innerHTML =
+    '<header class="top">' +
+      '<div class="top-row">' +
+        '<div class="brand"><span class="train">🚇</span><div><h1>여준이 한문 1호선</h1><div class="small">중1 한문 · 미래엔 Ⅰ~Ⅳ · 40일</div></div></div>' +
+        '<div class="top-btns"><button class="icon-btn" data-act="nav:guide">🧭 학습 안내</button><button class="icon-btn" data-act="nav:settings" aria-label="설정">⚙️</button></div>' +
+      '</div>' +
+      '<div class="home-status">🔥 연속 ' + st + '일 · 🎫 ' + cnt + '/40 · ⭐ ' + xp + ' XP</div>' +
+    '</header>' +
+    '<div class="mission-card">' +
+      '<div class="mission-kicker">' + esc(kicker) + '</div>' +
+      '<h2 class="mission-title">' + esc(title) + '</h2>' +
+      '<button class="btn-go" data-act="' + btnAct + '"' + btnData + '>' + esc(btnText) + '</button>' +
+      '<p class="mission-sub">' + esc(sub) + '</p>' +
+    '</div>' +
+    '<div class="feat-grid">' +
+      '<button class="feat-btn feat-review' + (rv ? '' : ' empty') + '" data-act="home:review">' +
+        '<span class="f-ico">🔁</span>' +
+        '<span class="f-txt"><b>헷갈린 한자 복습</b><small>' + (rv ? rv + '자 · 오늘 다시 볼 한자' : '0자 · 틀린 한자는 여기에') + '</small></span>' +
+        '<span class="f-go">▶</span>' +
+      '</button>' +
+      '<button class="feat-btn feat-dict" data-act="nav:dict">' +
+        '<span class="f-ico">✍️</span>' +
+        '<span class="f-txt"><b>필순 도감</b><small>' + DICT_LIST.length + '자 · 보고 따라 쓰기</small></span>' +
+        '<span class="f-go">▶</span>' +
+      '</button>' +
+    '</div>' +
+    '<div class="quick-grid">' +
+      '<button class="quick-btn" data-act="nav:stamp"><span class="q-ico">🎫</span><span class="q-t">40일 도장판</span><span class="q-s" id="quickStampSub">' + cnt + '/40</span></button>' +
+      '<button class="quick-btn" data-act="nav:map"><span class="q-ico">🚇</span><span class="q-t">전체 노선도</span><span class="q-s">4개 역 · 40일</span></button>' +
+      '<button class="quick-btn" data-act="nav:perf"><span class="q-ico">📝</span><span class="q-t">수행평가 연습</span><span class="q-s">성찰 일지 · 형성평가</span></button>' +
+    '</div>' +
+    '<div class="home-tip">하루에 한 Day, 10~15분이면 충분해요.<br>틀려도 괜찮아요 — 조금 뒤에 다시 만나서 맞혀 보면 돼요.</div>';
+}
+
+/* ---------- DICT (필순 도감) ---------- */
+function renderDict(){
+  var html =
+    '<header class="top"><div class="top-row">' +
+      '<button class="back" data-act="nav:back" aria-label="뒤로">←</button>' +
+      '<h1 class="top-title">✍️ 필순 도감</h1><span class="top-spacer"></span>' +
+    '</div></header>' +
+    '<div class="dict-intro">' + DICT_LIST.length + '자를 단원별로 모았어요.<br>글자를 누르면 <b>필순 애니메이션</b>과 <b>손가락 따라쓰기</b>가 바로 열려요.</div>';
+  DATA.stations.forEach(function(st){
+    var chars = DICT_BY_STATION[st.id] || [];
+    html += '<div class="dict-section" style="border-top-color:' + st.color + '">' +
+      '<h3><span style="color:' + st.color + ';font-size:16px">' + esc(st.no) + ' ' + esc(st.name) + '</span><span>' + chars.length + '자</span></h3>' +
+      '<div class="dict-grid">';
+    chars.forEach(function(c){
+      var h = CHAR_INDEX[c];
+      var cls = 'dict-cell' + (srsState.chars[c] ? ' in-review' : '');
+      html += '<button class="' + cls + '" data-act="dict:open" data-char="' + c + '" aria-label="' + esc(c + ' ' + h.hun + ' ' + h.eum) + '">' +
+        '<span class="dc-char">' + c + '</span><span class="dc-eum">' + esc(h.eum) + '</span></button>';
+    });
+    html += '</div></div>';
+  });
+  $('viewDict').innerHTML = html;
+}
+
+/* ---------- STROKE SHEET ---------- */
+var sheetS = null;
+function openStrokeSheet(char, mode, opts){
+  opts = opts || {};
+  var list = opts.list || DICT_LIST;
+  var idx = list.indexOf(char);
+  if(idx < 0){ list = DICT_LIST; idx = list.indexOf(char); }
+  if(idx < 0){ toast('필순 정보를 찾지 못했어요'); return; }
+  if(sheetS){ (sheetS.timers || []).forEach(clearTimeout); sheetS.token++; if(sheetS.writer){ try{ sheetS.writer.cancelQuiz(); }catch(e){} } }
+  sheetS = {list:list, idx:idx, char:list[idx], mode:mode === 'trace' ? 'trace' : 'anim', speed:'normal', timers:[], token:0, done:false, skipped:false, strokes:0, n:strokeCount(list[idx]), msg:'', msgCls:''};
+  $('sheetBg').classList.remove('hidden'); document.body.classList.add('sheet-open');
+  renderSheet();
+}
+function closeSheet(){
+  if(sheetS){ (sheetS.timers || []).forEach(clearTimeout); sheetS.token++; if(sheetS.writer){ try{ sheetS.writer.cancelQuiz(); }catch(e){} } }
+  sheetS = null;
+  $('sheetBg').classList.add('hidden'); document.body.classList.remove('sheet-open');
+  if($('sheet')) $('sheet').innerHTML = '';
+}
+function sheetAddTimer(fn, ms){ if(!sheetS) return; var id = setTimeout(fn, ms); sheetS.timers.push(id); }
+function setSheetMsg(text, cls){
+  if(!sheetS) return; sheetS.msg = text; sheetS.msgCls = cls || '';
+  var el = $('sheetMsg'); if(el){ el.textContent = text; el.className = 'trace-msg' + (cls ? ' ' + cls : ''); }
+}
+function updateSheetCount(text){ var el = $('sheetCount'); if(el) el.textContent = text; }
+function sheetDiffNote(){
+  if(!sheetS) return '';
+  var c = sheetS.char, h = CHAR_INDEX[c];
+  var notes = [];
+  if(HZ_META.aliases && HZ_META.aliases[c]) notes.push(c + '는 필순 데이터에 없어 통용 이체자 ' + HZ_META.aliases[c] + '의 필순으로 보여 줘요(획 모양이 조금 달라요).');
+  if(h && HZ[c] && h.strokes !== sheetS.n) notes.push('한국어문회·교과서 표기는 ' + h.strokes + '획, 필순 데이터(MakeMeAHanzi·중국 표준)는 ' + sheetS.n + '획이에요. 획을 세는 방식이 조금 달라요.');
+  return notes.join(' ');
+}
+function renderSheet(){
+  if(!sheetS) return;
+  var s = sheetS; var c = s.char; var h = CHAR_INDEX[c] || {char:c, hun:'', eum:'', strokes:s.n, note:'', words:[], principle:null, psrc:''};
+  var n = s.n; var dataOk = !!HZ[c];
+  var diff = sheetDiffNote();
+  var sheetHtml =
+    '<div class="sheet-top">' +
+      '<button class="back" data-act="sheet:close" aria-label="닫기">←</button>' +
+      '<div class="sheet-title">✍️ 필순 도감 · ' + (s.idx + 1) + '/' + s.list.length + '</div>' +
+      '<span class="sheet-kr">' + esc(h.hun) + ' ' + esc(h.eum) + ' · ' + esc(h.strokes) + '획</span>' +
+    '</div>' +
+    '<div class="sheet-name"><span class="sh-char hanja">' + esc(c) + '</span><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
+    '<div class="sheet-tabs">' +
+      '<button class="stab' + (s.mode === 'anim' ? ' on' : '') + '" data-act="sheet:mode" data-mode="anim">▶ 필순 보기</button>' +
+      '<button class="stab' + (s.mode === 'trace' ? ' on' : '') + '" data-act="sheet:mode" data-mode="trace">✍️ 따라 쓰기</button>' +
+    '</div>' +
+    '<div class="sheet-speed">' +
+      (s.mode === 'anim'
+        ? '<span>속도</span><button class="spd' + (s.speed === 'normal' ? ' on' : '') + '" data-act="sheet:speed" data-speed="normal">보통</button><button class="spd' + (s.speed === 'slow' ? ' on' : '') + '" data-act="sheet:speed" data-speed="slow">천천히</button><button class="spd-replay" data-act="sheet:replay">↻ 다시 보기</button>'
+        : '<button class="spd-replay" data-act="sheet:replay" style="margin:0">↻ 처음부터 다시 쓰기</button>') +
+    '</div>' +
+    '<div class="stroke-stage' + (s.done ? ' done' : '') + '" id="sheetStage"><div class="tian"></div><div class="writer-box" id="sheetWriter"></div>' +
+      '<div class="stroke-count" id="sheetCount">' + (s.mode === 'anim' ? '0 / ' + n + '획' : (s.strokes || 0) + ' / ' + n + '획') + '</div>' +
+      '<div class="sparkles" id="sheetSparkles"></div></div>' +
+    '<div class="trace-msg' + (s.msgCls ? ' ' + s.msgCls : '') + '" id="sheetMsg">' + esc(s.msg || (s.mode === 'anim' ? '획이 하나씩 그려져요. 순서를 눈으로 따라가 보세요!' : '연한 글씨를 따라 손가락으로 한 획씩 써 보세요.')) + '</div>' +
+    (s.mode === 'trace' ? '<div class="trace-btns"><button class="tbtn hint" data-act="sheet:hint">💡 다음 획 힌트</button><button class="tbtn skip" data-act="sheet:skip">⏭ 다음으로</button></div>' : '') +
+    (dataOk ? '' : '<div class="note-box">이 글자는 아직 필순 데이터가 없어요.</div>') +
+    (diff ? '<div class="stroke-diff-note">' + esc(diff) + '</div>' : '') +
+    (h.note ? '<div class="note-box"><b>뜻·이야기</b>' + esc(h.note) + '</div>' : '') +
+    (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
+    '<div class="sound-row compact"><button class="sound-btn" data-act="sheet:say" data-rate="1">🔊 듣기</button><button class="sound-btn slow" data-act="sheet:say" data-rate="0.7">🐢 천천히</button></div>' +
+    '<div class="sheet-nav">' +
+      '<button class="nav-btn" data-act="sheet:prev"' + (s.idx <= 0 ? ' disabled' : '') + '>◀ 이전 글자</button>' +
+      '<button class="nav-btn" data-act="sheet:next"' + (s.idx >= s.list.length - 1 ? ' disabled' : '') + '>다음 글자 ▶</button>' +
+    '</div>';
+  $('sheet').innerHTML = sheetHtml;
+  if(!dataOk) return;
+  if(s.mode === 'anim') startSheetAnim(); else startSheetTrace();
+}
+function startSheetAnim(){
+  var s = sheetS; if(!s) return;
+  var el = $('sheetWriter'); if(!el) return; el.innerHTML = '';
+  var size = el.clientWidth || 300;
+  var n = s.n; s.done = false; s.token++;
+  var token = s.token;
+  var speedVal = s.speed === 'slow' ? 0.45 : 0.95;
+  var gap = s.speed === 'slow' ? 620 : 300;
+  var stage = $('sheetStage'); if(stage) stage.classList.remove('done');
+  var sp = $('sheetSparkles'); if(sp) sp.innerHTML = '';
+  updateSheetCount('0 / ' + n + '획');
+  setSheetMsg(s.speed === 'slow' ? '천천히 그려요. 획 순서를 눈으로 따라가 보세요!' : '획이 하나씩 그려져요. 순서를 눈으로 따라가 보세요!', '');
+  if(!HAS_HZ){ setSheetMsg('이 브라우저에서는 필순 애니메이션을 쓸 수 없어요.', ''); return; }
+  var w = HanziWriter.create(el, s.char, {width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#CFDAF0', strokeColor:'#1F3A68', strokeFadeDuration:180, strokeAnimationSpeed:speedVal});
+  s.writer = w;
+  var i = 0;
+  try{ w.hideCharacter({duration:0}); }catch(e){}
+  function nextStroke(){
+    if(!sheetS || sheetS.token !== token) return;
+    if(i >= n){
+      s.done = true;
+      updateSheetCount('✓ ' + n + ' / ' + n + '획');
+      setSheetMsg('필순 완성! 이제 ‘✍️ 따라 쓰기’로 써 볼까요?', 'ok');
+      var st2 = $('sheetStage'); if(st2) st2.classList.add('done');
+      showSparkles('sheetSparkles');
+      sfxDone();
+      return;
+    }
+    updateSheetCount((i + 1) + ' / ' + n + '획');
+    try{
+      w.animateStroke(i, {onComplete: function(){ i++; if(!sheetS || sheetS.token !== token) return; sheetAddTimer(nextStroke, gap); }});
+    }catch(e){ }
+  }
+  sheetAddTimer(nextStroke, 40);
+}
+function startSheetTrace(){
+  var s = sheetS; if(!s) return;
+  var el = $('sheetWriter'); if(!el) return; el.innerHTML = '';
+  var size = el.clientWidth || 300;
+  var n = s.n; s.strokes = 0; s.done = false; s.skipped = false; s.token++;
+  var token = s.token;
+  var stage = $('sheetStage'); if(stage) stage.classList.remove('done');
+  var sp = $('sheetSparkles'); if(sp) sp.innerHTML = '';
+  updateSheetCount('0 / ' + n + '획');
+  setSheetMsg('연한 글씨를 따라 손가락으로 한 획씩 써 보세요.', '');
+  if(!HAS_HZ){ setSheetMsg('이 브라우저에서는 따라쓰기를 쓸 수 없어요.', ''); return; }
+  var w = HanziWriter.create(el, s.char, {width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
+  s.writer = w;
+  w.quiz({
+    onCorrectStroke: function(d){
+      if(!sheetS || sheetS.token !== token) return;
+      var cnt = d.strokeNum + 1; sheetS.strokes = cnt;
+      updateSheetCount(cnt + ' / ' + n + '획');
+      setSheetMsg(cnt >= n ? '다 썼어요!' : (d.mistakesOnStroke === 0 ? '좋아요! 그 획이에요. 이어서 써 봐요.' : '맞았어요! 이어서 다음 획!'), 'ok');
+      if(d.mistakesOnStroke === 0) sfxTick();
+    },
+    onMistake: function(d){
+      if(!sheetS || sheetS.token !== token) return;
+      setSheetMsg(traceHintText(sheetS.char, d), 'retry');
+    },
+    onComplete: function(){
+      if(!sheetS || sheetS.token !== token) return;
+      sheetTraceDone(false);
+    }
+  });
+}
+function sheetTraceDone(skipped){
+  var s = sheetS; if(!s) return;
+  s.done = true; s.skipped = !!skipped;
+  var stage = $('sheetStage'); if(stage) stage.classList.add('done');
+  if(skipped){
+    try{ if(s.writer){ s.writer.cancelQuiz(); s.writer.showCharacter({duration:150}); } }catch(e){}
+    updateSheetCount('전체 글자 보기');
+    setSheetMsg('괜찮아요! 글자를 보며 필순을 눈에 익혔어요. 다음에 다시 써 봐요.', '');
+    return;
+  }
+  updateSheetCount('✓ ' + s.n + ' / ' + s.n + '획');
+  setSheetMsg('반짝! ‘' + s.char + '’을 다 썼어요! 👏', 'ok');
+  showSparkles('sheetSparkles'); sfxDone();
+  var h = CHAR_INDEX[s.char];
+  if(h) sheetAddTimer(function(){ speak(h.hun + ' ' + h.eum, 1, null); }, 250);
+}
+function switchSheetMode(mode){
+  if(!sheetS) return;
+  if(sheetS.writer){ try{ sheetS.writer.cancelQuiz(); }catch(e){} }
+  (sheetS.timers || []).forEach(clearTimeout); sheetS.timers = [];
+  sheetS.mode = mode === 'trace' ? 'trace' : 'anim';
+  sheetS.done = false; sheetS.msg = ''; sheetS.msgCls = ''; sheetS.strokes = 0;
+  renderSheet();
+}
+function sheetNav(dir){
+  if(!sheetS) return;
+  var ni = sheetS.idx + dir;
+  if(ni < 0 || ni >= sheetS.list.length) return;
+  if(sheetS.writer){ try{ sheetS.writer.cancelQuiz(); }catch(e){} }
+  (sheetS.timers || []).forEach(clearTimeout); sheetS.timers = [];
+  var mode = sheetS.mode, speed = sheetS.speed;
+  sheetS.idx = ni; sheetS.char = sheetS.list[ni]; sheetS.n = strokeCount(sheetS.char);
+  sheetS.mode = mode; sheetS.speed = speed;
+  sheetS.done = false; sheetS.msg = ''; sheetS.msgCls = ''; sheetS.strokes = 0;
+  renderSheet();
+}
+function sheetHint(){
+  if(!sheetS || !sheetS.writer) return;
+  var w = sheetS.writer; var idx = currentStrokeIndex(w);
+  try{ w.highlightStroke(idx); }catch(e){}
+  setSheetMsg('반짝! 노란색 획을 따라 그려 봐요.', '');
+}
+function sheetSkip(){
+  if(!sheetS || sheetS.mode !== 'trace' || sheetS.done) return;
+  sheetTraceDone(true);
+}
+function currentStrokeIndex(w){
+  try{ if(w && w._quiz && typeof w._quiz._currentStrokeIndex === 'number') return w._quiz._currentStrokeIndex; }catch(e){}
+  return 0;
+}
+function traceHintText(char, d){
+  var data = HZ[char];
+  if(!data) return '괜찮아요, 다시 한번! 반짝이는 획을 따라가 볼까요?';
+  var idx = (d && typeof d.strokeNum === 'number') ? d.strokeNum : 0;
+  var med = data.medians[idx];
+  if(!med || med.length < 2) return '괜찮아요, 다시 한번! 획의 처음에서 천천히 그려 봐요.';
+  var a = med[0], b = med[med.length - 1];
+  var dx = b[0] - a[0], dy = -(b[1] - a[1]);
+  var dir;
+  if(Math.abs(dx) >= Math.abs(dy) * 1.5) dir = dx >= 0 ? '왼쪽에서 오른쪽으로!' : '오른쪽에서 왼쪽으로!';
+  else if(Math.abs(dy) >= Math.abs(dx) * 1.5) dir = dy >= 0 ? '위에서 아래로!' : '아래에서 위로!';
+  else if(dx >= 0 && dy >= 0) dir = '왼쪽 위에서 오른쪽 아래로!';
+  else if(dx < 0 && dy >= 0) dir = '오른쪽 위에서 왼쪽 아래로!';
+  else if(dx >= 0 && dy < 0) dir = '왼쪽 아래에서 오른쪽 위로!';
+  else dir = '오른쪽 아래에서 왼쪽 위로!';
+  var start = '';
+  try{
+    if(d && d.drawnPath && d.drawnPath.points && d.drawnPath.points.length){
+      var p0 = d.drawnPath.points[0];
+      var dist = Math.sqrt(Math.pow(p0.x - a[0], 2) + Math.pow(p0.y - a[1], 2));
+      if(dist > 260){ start = p0.x < a[0] ? ' 시작점을 조금 더 오른쪽에서 볼까요?' : ' 시작점을 조금 더 왼쪽에서 볼까요?'; }
+      else if(Math.abs(p0.y - a[1]) > 200){ start = p0.y < a[1] ? ' 조금 더 위에서 시작해 볼까요?' : ' 조금 더 아래에서 시작해 볼까요?'; }
+    }
+  }catch(e){}
+  return '괜찮아요, 다시 한번! 이 획은 ' + dir + start;
+}
+function showSparkles(elId){
+  var el = $(elId); if(!el) return;
+  var emo = ['✨','⭐','🌟','✨','💫'];
+  var html = '';
+  for(var i=0;i<10;i++){
+    var left = 8 + Math.floor(Math.random()*82), top = 8 + Math.floor(Math.random()*80);
+    var delay = (Math.random()*0.35).toFixed(2);
+    html += '<span style="left:' + left + '%;top:' + top + '%;animation-delay:' + delay + 's">' + emo[i%emo.length] + '</span>';
+  }
+  el.innerHTML = html;
+  setTimeout(function(){ if(el) el.innerHTML = ''; }, 1400);
+}
+
+/* ---------- MAP ---------- */
+var mapOpen = {};
+function renderMap(){
+  var cnt = stampedCount(); var nd = nextDay();
+  var html =
+    '<header class="top"><div class="top-row">' +
+      '<button class="back" data-act="nav:back" aria-label="뒤로">←</button>' +
+      '<h1 class="top-title">🚇 전체 노선도</h1><span class="top-spacer"></span>' +
+    '</div></header>' +
+    '<div class="map-summary">1호선 · 4개 역 · 40일 코스 · 도장 <b>' + cnt + '/40</b><br>역을 누르면 그 역의 Day 10개가 펼쳐져요.</div>' +
+    '<div class="line">';
+  DATA.stations.forEach(function(s){
+    var from = (s.id-1)*10 + 1, to = s.id*10;
+    var done = 0; for(var d=from; d<=to; d++) if(isStamped(d)) done++;
+    var open = !!mapOpen[s.id];
+    html +=
+      '<div class="station">' +
+        '<div class="rail"><div class="badge" style="background:' + s.color + '">' + s.no.replace('역','') + '<br>역</div><div class="road"></div></div>' +
+        '<div class="station-card">' +
+          '<h3><span style="color:' + s.color + '">' + esc(s.no) + '</span> ' + esc(s.name) + '</h3>' +
+          '<div class="sub">' + esc(s.sub) + ' · 완주 ' + done + '/10</div>' +
+          '<div class="desc">' + esc(s.desc) + '</div>' +
+          '<div class="progress"><i style="width:' + (done*10) + '%; background:' + s.color + '"></i></div>' +
+          '<div style="margin-top:10px"><button class="btn ghost" style="width:100%" data-act="map:toggle" data-st="' + s.id + '">Day ' + from + '~' + to + ' ' + (open ? '접기 ▲' : '펼치기 ▼') + '</button></div>' +
+          '<div class="day-grid' + (open ? '' : ' hidden') + '">';
+    for(var d=from; d<=to; d++){
+      var cls = 'day-btn' + (isStamped(d) ? ' stamped' : '') + (d === nd ? ' next' : '');
+      var stxt = isAuto(d) ? '✓ 자동' : (isManual(d) ? '✋ 수동' : (d === nd ? '오늘 차례' : ''));
+      html += '<button class="' + cls + '" data-act="map:day" data-day="' + d + '"><span class="d-n">Day ' + d + '</span><span class="d-s">' + stxt + '</span></button>';
+    }
+    html += '</div></div></div>';
+  });
+  html += '</div>' +
+    '<div style="margin-top:16px">' +
+      '<button class="btn primary big" data-act="map:subq">🚇 수도권 지하철 퀴즈 풀기</button>' +
+      '<div class="home-tip">막카 노선도(2026-12-23)·공식 노선색으로 검증한 수도권 전철 데이터만 사용해요. (2026-12-24 기준)</div>' +
+    '</div>';
+  $('viewMap').innerHTML = html;
+}
+
+/* =====================================================================
+   SESSION ENGINE (듀오링고식 게임 세션)
+   ===================================================================== */
+var uidSeq = 0;
+function mkStep(type, extra){
+  var s = {uid: ++uidSeq, type: type};
+  if(extra){ for(var k in extra){ if(extra.hasOwnProperty(k)) s[k] = extra[k]; } }
+  return s;
+}
+function cloneStep(step){
+  var c = {uid: ++uidSeq};
+  for(var k in step){ if(!step.hasOwnProperty(k)) continue; if(k === 'st' || k === 'uid') continue; c[k] = step[k]; }
+  return c;
+}
+function ensureSt(step){
+  if(!step.st) step.st = {};
+  return step.st;
+}
+
+/* ---------- queue builders ---------- */
+function unitPool(unit){
+  var pool = []; var seen = {};
+  Object.keys(DATA.lessons).forEach(function(lid){
+    var l = DATA.lessons[lid]; if(l.unit !== unit) return;
+    (l.vocab || []).forEach(function(v){
+      if(seen[v.word]) return; seen[v.word] = 1;
+      pool.push({l:lid, w:v.word, t:v.t || 'word', len:String(v.word).length});
+    });
+  });
+  return pool;
+}
+function buildDayQueue(day){
+  var d = DATA.days[day-1];
+  var steps = []; var buf = []; var dayHanja = [];
+  var traceBudget = 2, traceCount = 0, traceUsed = {};
+  function flushBuf(){
+    if(!buf.length) return;
+    buf.forEach(function(it){ steps.push(mkStep('meet', {l:it.l, char:it.c})); });
+    var primary = [], secondary = [];
+    buf.forEach(function(it, i){
+      var f = (i % 2 === 0) ? 'a' : 'b';
+      primary.push(mkStep('hanjaQuiz', {l:it.l, char:it.c, dir:f}));
+      secondary.push(mkStep('hanjaQuiz', {l:it.l, char:it.c, dir:(f === 'a' ? 'b' : 'a')}));
+    });
+    steps = steps.concat(primary, secondary);
+    if(traceCount < traceBudget){
+      for(var j=0;j<buf.length && traceCount < traceBudget;j++){
+        var c = buf[j].c; if(traceUsed[c]) continue;
+        var n = strokeCount(c);
+        if(n >= 4 && n <= 13){ traceUsed[c] = 1; traceCount++; steps.push(mkStep('trace', {l:buf[j].l, char:c})); break; }
+      }
+    }
+    buf = [];
+  }
+  d.items.forEach(function(it){
+    if(it.k === 'hanja'){ buf.push(it); dayHanja.push(it); return; }
+    flushBuf();
+    if(it.k === 'concept') steps.push(mkStep('concept', {l:it.l, i:it.i}));
+    else if(it.k === 'word') steps.push(mkStep('block', {l:it.l, w:it.w, kind:'word'}));
+    else if(it.k === 'idiom'){
+      if(it.part === 'mean'){ steps.push(mkStep('idiomMean', {l:it.l, w:it.w})); steps.push(mkStep('block', {l:it.l, w:it.w, kind:'idiom'})); }
+      else steps.push(mkStep('idiomStory', {l:it.l, w:it.w}));
+    }
+    else if(it.k === 'review') steps.push(mkStep('review', {u:it.u, i:it.i}));
+    else if(it.k === 'check') steps.push(mkStep('check', {u:it.u, i:it.i}));
+    else if(it.k === 'lcheck') steps.push(mkStep('lcheck', {l:it.l, i:it.i}));
+    else if(it.k === 'play') steps.push(mkStep('play', {u:it.u}));
+  });
+  flushBuf();
+
+  var isReviewDay = !d.items.some(function(it){ return it.k === 'hanja'; });
+  var hasExistingMatch = !!d.match;
+
+  if(isReviewDay){
+    // 단원 복습 Day: 단어 블록 2개 + 대표 한자 따라쓰기 1개 + 기존 짝맞추기 + 확인 퀴즈
+    var pool = unitPool(d.unit).filter(function(x){ return x.len >= 2 && x.len <= 4; });
+    if(d.unit === 'IV'){ var idioms = pool.filter(function(x){ return x.t === 'idiom'; }); if(idioms.length >= 2) pool = idioms; }
+    shuffle(pool);
+    pool.slice(0, 2).forEach(function(x){ steps.push(mkStep('block', {l:x.l, w:x.w, kind:(x.t === 'idiom' ? 'idiom' : 'word')})); });
+    var stChars = DICT_BY_STATION[d.station] || [];
+    var traceCands = stChars.filter(function(c){ var n = strokeCount(c); return n >= 4 && n <= 12; });
+    if(traceCands.length){ var tc = traceCands[Math.floor(Math.random()*traceCands.length)]; steps.push(mkStep('trace', {l:CHAR_INDEX[tc].lesson, char:tc})); }
+  }
+
+  if(hasExistingMatch){
+    var m = d.match;
+    steps.push(mkStep('match', {kind:m.kind, title:m.title, pairs:m.pairs}));
+  } else if(dayHanja.length >= 3){
+    var picks = shuffle(dayHanja.slice()).slice(0, 3);
+    var pairs = picks.map(function(it){ var h = findHanja(DATA.lessons[it.l], it.c); return [it.c, h.hun]; });
+    steps.push(mkStep('match', {kind:'hanja_hun', title:'한자 ↔ 뜻 짝 맞추기', pairs:pairs}));
+  }
+
+  d.quiz.forEach(function(q, i){ steps.push(mkStep('textbookQuiz', {q:q, qi:i, qtotal:d.quiz.length})); });
+  return steps;
+}
+function buildReviewQueue(chars){
+  var steps = [];
+  chars.forEach(function(c, i){
+    var info = CHAR_INDEX[c]; if(!info) return;
+    steps.push(mkStep('meet', {l:info.lesson, char:c, review:true}));
+    steps.push(mkStep('hanjaQuiz', {l:info.lesson, char:c, dir:'a', review:true}));
+    steps.push(mkStep('hanjaQuiz', {l:info.lesson, char:c, dir:'b', review:true}));
+    if(i < 2) steps.push(mkStep('trace', {l:info.lesson, char:c, review:true}));
+  });
+  return steps;
+}
+function pickReviewChars(){
+  var arr = Object.keys(srsState.chars).map(function(k){ return srsState.chars[k]; }).filter(function(x){ return x && CHAR_INDEX[x.char]; });
+  arr.sort(function(a,b){
+    var da = a.lastReview || '', db = b.lastReview || '';
+    if(da !== db) return da < db ? -1 : 1;
+    return (b.misses || 0) - (a.misses || 0);
+  });
+  return arr.slice(0, 6).map(function(x){ return x.char; });
+}
+
+/* ---------- session start ---------- */
+function makeSess(mode, day, queue, title, chip, chipColor){
+  return {mode:mode, day:day, queue:queue, idx:0, doneCount:0, xp:0, combo:0, bestCombo:0, firstTry:0, finished:false, cur:null, title:title, chip:chip, chipColor:chipColor, res:null};
+}
+function startDay(day){
+  var d = DATA.days[day-1]; if(!d) return;
+  var st = stationOfDay(day);
+  stopSession();
+  sess = makeSess('day', day, buildDayQueue(day), 'Day ' + day + ' · ' + d.title, st.no, st.color);
+  perfS = null; subS = null;
+  setView('session');
+  renderStep(false);
+}
+function startReviewSession(){
+  var chars = pickReviewChars();
+  if(!chars.length){ toast('복습함이 비어 있어요. Day를 하다가 헷갈린 한자가 생기면 여기에 모여요.'); return; }
+  stopSession();
+  sess = makeSess('review', null, buildReviewQueue(chars), '헷갈린 한자 복습', '🔁', '#B05CE6');
+  sess.chars = chars;
+  sess.reviewPerfect = {};
+  chars.forEach(function(c){ sess.reviewPerfect[c] = true; });
+  perfS = null; subS = null;
+  setView('session');
+  renderStep(false);
+}
+
+/* ---------- XP / combo ---------- */
+function addXP(n, animate){
+  if(!sess) return;
+  sess.xp += n;
+  progState.xp = (progState.xp || 0) + n;
+  saveProg();
+  updateGameTop(animate);
+}
+function bumpCombo(){
+  if(!sess) return;
+  sess.combo++;
+  if(sess.combo > sess.bestCombo) sess.bestCombo = sess.combo;
+  updateGameTop(true);
+  if(sess.combo === 3) toast('🔥 3콤보! 이어서 가 볼까요?');
+  else if(sess.combo === 5) toast('🔥 5콤보! 정말 잘하고 있어요!');
+  else if(sess.combo > 5 && sess.combo % 5 === 0) toast('🔥 ' + sess.combo + '콤보! 대단해요!');
+}
+function resetCombo(){
+  if(!sess) return;
+  sess.combo = 0;
+  updateGameTop(false);
+}
+function progressPct(){
+  if(!sess) return 0;
+  var remaining = sess.queue.length - sess.idx;
+  var total = sess.doneCount + remaining;
+  return Math.round(sess.doneCount / Math.max(1, total) * 100);
+}
+function gameHeader(){
+  var pct = progressPct();
+  var comboCls = sess.combo >= 5 ? ' hot' : (sess.combo >= 2 ? ' on' : '');
+  return '<header class="g-top">' +
+    '<div class="g-row">' +
+      '<button class="back" data-act="s:exit" aria-label="그만 보기">←</button>' +
+      '<div class="g-progress"><i id="gProgFill" style="width:' + pct + '%"></i></div>' +
+      '<div class="g-combo' + comboCls + '" id="gCombo">🔥 <b id="gComboNum">' + sess.combo + '</b></div>' +
+      '<div class="g-xp" id="gXp">⭐ <b id="gXpNum">' + sess.xp + '</b></div>' +
+    '</div>' +
+    '<div class="g-dayline"><span class="chip-station" style="background:' + sess.chipColor + '">' + esc(sess.chip) + '</span><span class="g-dt">' + esc(sess.title) + '</span></div>' +
+  '</header>';
+}
+function updateGameTop(animate){
+  if(!sess) return;
+  var fill = $('gProgFill'); if(fill) fill.style.width = progressPct() + '%';
+  var combo = $('gCombo'); var num = $('gComboNum'); var xp = $('gXp'); var xpn = $('gXpNum');
+  if(num) num.textContent = sess.combo;
+  if(xpn) xpn.textContent = sess.xp;
+  if(combo){
+    var base = 'g-combo' + (sess.combo >= 5 ? ' hot' : (sess.combo >= 2 ? ' on' : ''));
+    combo.className = base;
+    if(animate && sess.combo > 0){ combo.classList.add('pop'); setTimeout(function(){ if(combo) combo.classList.remove('pop'); }, 420); }
+  }
+  if(xp && animate){ xp.classList.add('pop'); setTimeout(function(){ if(xp) xp.classList.remove('pop'); }, 420); }
+}
+
+/* ---------- step state helpers ---------- */
+function clearCurTimers(){
+  if(sess && sess.cur && sess.cur.timers){ sess.cur.timers.forEach(clearTimeout); sess.cur.timers = []; }
+}
+function curTimer(fn, ms){
+  if(!sess || !sess.cur) return;
+  var id = setTimeout(fn, ms); sess.cur.timers.push(id);
+}
+function destroyCurWriter(){
+  if(sess && sess.cur && sess.cur.writer){ try{ sess.cur.writer.cancelQuiz(); }catch(e){} }
+}
+function stepSrsChars(step){
+  var out = [];
+  if(step.type === 'hanjaQuiz'){ out.push(step.char); }
+  else if(step.type === 'textbookQuiz'){
+    var q = step.q || {};
+    if(q.char) out.push(q.char);
+    else {
+      var w = q.word || q.idiom || '';
+      for(var i=0;i<w.length;i++){ if(CHAR_INDEX[w[i]]) out.push(w[i]); }
+    }
+  }
+  else if(step.type === 'block'){
+    var v = blockVocab(step);
+    for(var j=0;j<v.word.length;j++){ if(CHAR_INDEX[v.word[j]]) out.push(v.word[j]); }
+  }
+  var seen = {}, res = [];
+  out.forEach(function(c){ if(c && !seen[c]){ seen[c] = 1; res.push(c); } });
+  return res;
+}
+function addSrsChar(c){
+  var info = CHAR_INDEX[c]; if(!info) return;
+  var item = srsState.chars[c] || {char:c, misses:0, added:todayStr()};
+  item.hun = info.hun; item.eum = info.eum;
+  item.misses = (item.misses || 0) + 1;
+  item.lastMiss = todayStr();
+  srsState.chars[c] = item;
+  saveSrs();
+}
+function addSrsForStep(step){
+  stepSrsChars(step).forEach(addSrsChar);
+}
+function markReviewWrong(step){
+  if(!sess || sess.mode !== 'review' || !sess.reviewPerfect) return;
+  stepSrsChars(step).forEach(function(c){ if(sess.reviewPerfect.hasOwnProperty(c)) sess.reviewPerfect[c] = false; });
+}
+function scheduleRetry(step){
+  var st = ensureSt(step);
+  if(st._retryScheduled) return;
+  if(step.retryCount && step.retryCount >= 2) return;
+  st._retryScheduled = true;
+  var clone = cloneStep(step);
+  clone.retry = true;
+  clone.retryCount = (step.retryCount || 0) + 1;
+  clone.retryOf = step.uid;
+  var pos = sess.idx + 2 + Math.floor(Math.random() * 2);
+  if(pos > sess.queue.length) pos = sess.queue.length;
+  sess.queue.splice(pos, 0, clone);
+}
+function onStepMiss(step){
+  var st = ensureSt(step);
+  st.wrongCount = (st.wrongCount || 0) + 1;
+  if(st.wrongCount === 1){
+    resetCombo();
+    scheduleRetry(step);
+    addSrsForStep(step);
+    markReviewWrong(step);
+  }
+}
+function awardCorrect(step, baseXp){
+  var st = ensureSt(step);
+  if(st.rewarded) return;
+  st.rewarded = true;
+  var xp = (st.wrongCount === 0) ? (step.retry ? 8 : baseXp) : 5;
+  st.xpAwarded = xp;
+  addXP(xp, true);
+  if(st.wrongCount === 0){
+    sess.firstTry++;
+    bumpCombo();
+  }
+  if(curView === 'session' && !sess.finished) updateBar();
+}
+
+/* ---------- step html ---------- */
+function cardLabel(step, st){
+  var sname = '';
+  if(sess.mode === 'day'){ sname = stationOfDay(sess.day).no + ' · '; }
+  switch(step.type){
+    case 'concept': return sname + '개념';
+    case 'meet': return '👀 만남 카드' + (step.review ? ' · 복습' : ' · ' + sname.replace(' · ', ''));
+    case 'hanjaQuiz': return '🎯 한자 퀴즈' + (step.retry ? ' · 다시 만난 문제' : '');
+    case 'textbookQuiz': return '확인 퀴즈 ' + (step.qi + 1) + ' / ' + step.qtotal;
+    case 'block': return '🧱 한자 블록 조립 · ' + (step.kind === 'idiom' ? '성어' : '단어');
+    case 'trace': return '✍️ 손가락 필순 챌린지';
+    case 'match': return '🧩 ' + step.title;
+    case 'review': return '단원 정리 · ' + unitTitle(step.u) + ' ' + DATA.units[step.u].review.title;
+    case 'check': return '확인 문제 · ' + DATA.units[step.u].review.checks[step.i].label;
+    case 'lcheck': return '확인 문제 · ' + DATA.lessons[step.l].checks[step.i].label;
+    case 'play': return '한문아, 놀자 · ' + unitTitle(step.u);
+  }
+  return '';
+}
+function soundRow(hasSub, subLabel, part){
+  part = part || 'main';
+  return '<div class="sound-row">' +
+    '<button class="sound-btn" data-act="say" data-rate="1" data-part="' + part + '">🔊 듣기</button>' +
+    '<button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="' + part + '">🐢 천천히</button>' +
+    (hasSub ? '<button class="sound-btn small" data-act="say" data-rate="1" data-part="sub">🔊 ' + esc(subLabel || '예문 듣기') + '</button>' : '') +
+    '</div>';
+}
+function soundRowMini(part){
+  part = part || 'main';
+  return '<div class="sound-row compact">' +
+    '<button class="sound-btn" data-act="say" data-rate="1" data-part="' + part + '">🔊 듣기</button>' +
+    '<button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="' + part + '">🐢 천천히</button>' +
+    '</div>';
+}
+function prSourceText(psrc){
+  if(/^교과서/.test(psrc || '')) return '교과서에 나온 원리';
+  if(/표준 분류/.test(psrc || '')) return '교과서 원리 표기 없음 (표준 분류 참고)';
+  return '';
+}
+function structNote(ssrc, structure){
+  ssrc = ssrc || '';
+  if(!ssrc) return '';
+  if(!structure){
+    if(/교과서 속 한자 어휘/.test(ssrc)) return '다른 과목 교과서에서 만나는 한자 어휘예요.';
+    if(/더 나아가/.test(ssrc)) return '교과서 “더 나아가”에 나오는 어휘예요.';
+    return '';
+  }
+  if(/성어/.test(structure)) return '성어(문장)로 나온 표현이에요.';
+  if(/확정 아님/.test(ssrc)) return '교과서에 짜임 유형 표기가 없어 풀이 기준으로 분석한 값이에요. 참고로만 기억해요.';
+  if(ssrc === '교과서') return '교과서에 나온 짜임이에요.';
+  if(/교과서 예시/.test(ssrc)) return '교과서 예시로 나온 짜임이에요.';
+  if(/교과서 단원 유형/.test(ssrc)) return '교과서 단원에서 배운 유형(병렬)이고, 풀이를 보면 짜임이 보여요.';
+  if(/풀이 기준 분석/.test(ssrc)) return '교과서에 유형 표기가 없어 풀이를 보고 정리한 짜임이에요.';
+  return '';
+}
+function blockVocab(step){
+  var l = DATA.lessons[step.l];
+  var v = findVocab(l, step.w);
+  return {word:v.word, reading:v.reading, meaning:v.meaning, inner:v.inner || null, structure:v.structure || null, ssrc:v.ssrc || '', t:v.t || ''};
+}
+
+function htmlStep(step){
+  switch(step.type){
+    case 'concept': return htmlConcept(step);
+    case 'meet': return htmlMeet(step);
+    case 'hanjaQuiz': return htmlQuiz(step);
+    case 'textbookQuiz': return htmlQuiz(step);
+    case 'block': return htmlBlock(step);
+    case 'trace': return htmlTrace(step);
+    case 'match': return htmlMatch(step);
+    case 'idiomMean': return htmlIdiomMean(step);
+    case 'idiomStory': return htmlIdiomStory(step);
+    case 'review': return htmlReview(step);
+    case 'check': case 'lcheck': return htmlCheck(step);
+    case 'play': return htmlPlay(step);
+  }
+  return '<div class="panel"><p>알 수 없는 단계예요.</p></div>';
+}
+
+function htmlConcept(step){
+  var c = DATA.lessons[step.l].concepts[step.i];
+  SAY = {main: c.title + '. ' + c.explain + (c.example ? '. 예시. ' + c.example : ''), sub: c.example || ''};
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<h2 class="card-title">' + esc(c.title) + '</h2>' +
+    '<p class="concept-explain" id="speakMain">' + esc(c.explain) + '</p>' +
+    (c.example ? '<div class="example-box"><div class="ex-tag">보기</div><div class="ex-ko" id="speakSub">' + esc(c.example) + '</div></div>' : '') +
+    soundRow(!!c.example, '예시 듣기') +
+    '</div>';
+}
+
+function htmlMeet(step){
+  var l = DATA.lessons[step.l];
+  var h = findHanja(l, step.char);
+  var idx = CHAR_INDEX[step.char];
+  SAY = {main: h.hun + ' ' + h.eum + '. ' + (h.note || ''), sub: ''};
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<div class="meet-row">' +
+      '<div class="meet-char" id="meetMiniWrap"><div class="writer-box" id="meetMini"></div></div>' +
+      '<div class="meet-info">' +
+        '<div class="hanja-name"><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
+        '<div class="chips"><span class="chip-tag">' + h.strokes + '획</span>' +
+          (h.principle ? '<span class="chip-tag pr">' + (/^교과서/.test(h.psrc || '') ? '' : '참고 · ') + esc(h.principle) + '</span>' : '') +
+        '</div>' +
+        '<div class="mini-label" style="text-align:left;margin-top:6px">필순이 저절로 그려져요</div>' +
+      '</div>' +
+    '</div>' +
+    (h.note ? '<div class="note-box" id="speakSub">' + esc(h.note) + '</div>' : '') +
+    '<div class="meet-btns">' +
+      '<button class="stroke-btn blue" data-act="s:stroke" data-mode="anim">▶ 필순 보기</button>' +
+      '<button class="stroke-btn green" data-act="s:stroke" data-mode="trace">✍️ 따라 쓰기</button>' +
+    '</div>' +
+    (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
+    soundRow(false) +
+    '</div>';
+}
+
+function hanjaQuizInfo(step){
+  var l = DATA.lessons[step.l];
+  var h = findHanja(l, step.char);
+  var wordsReading = (h.words || []).map(function(w){ var m = String(w).match(/\(([^)]+)\)/); return m ? m[1] : w; }).join(', ');
+  var wordsText = (h.words || []).join(' · ');
+  var explainSpeech = h.char + '. ' + h.hun + ' ' + h.eum + '. ' + (h.note || '') + (wordsReading ? '. ' + wordsReading : '');
+  return {
+    prompt: step.dir === 'a' ? '이 한자의 훈과 음은 무엇일까요?' : '‘' + h.hun + ' ' + h.eum + '’에 해당하는 한자는 무엇일까요?',
+    bigChar: step.dir === 'a' ? step.char : null,
+    glyphRow: step.dir === 'b',
+    contextSpeech: step.dir === 'a'
+      ? (wordsReading ? '이 글자는 ' + wordsReading + '에 쓰여요.' : (h.note || '이 글자를 기억해 볼까요?'))
+      : (h.hun + ' ' + h.eum),
+    explain: h.char + ' — ' + h.hun + ' ' + h.eum + ' (' + h.strokes + '획)' + (h.note ? ' · ' + h.note : ''),
+    explainSpeech: explainSpeech,
+    hint: wordsText ? ('쓰이는 곳: ' + wordsText) : (h.note || ''),
+    srs: [step.char],
+    h: h
+  };
+}
+function ensureHanjaOptions(step){
+  var st = ensureSt(step);
+  if(st.options) return;
+  var l = DATA.lessons[step.l]; var h = findHanja(l, step.char);
+  var k = step.retry ? 1 : 2;
+  var dis = pickDistractors(step.char, k);
+  var arr = [];
+  if(step.dir === 'a'){
+    arr.push({label: h.hun + ' ' + h.eum, char: step.char, glyph:false, correct:true});
+    dis.forEach(function(c){ var hh = CHAR_INDEX[c]; arr.push({label: hh.hun + ' ' + hh.eum, char:c, glyph:false, correct:false}); });
+  } else {
+    arr.push({label: step.char, char: step.char, glyph:true, correct:true});
+    dis.forEach(function(c){ arr.push({label:c, char:c, glyph:true, correct:false}); });
+  }
+  arr = arr.slice(0, step.retry ? 2 : 3);
+  shuffle(arr);
+  st.options = arr;
+  st.answer = 0;
+  arr.forEach(function(o, i){ if(o.correct) st.answer = i; });
+}
+function getQuizInfo(step){
+  var st = ensureSt(step);
+  if(step.type === 'hanjaQuiz'){
+    ensureHanjaOptions(step);
+    var info = hanjaQuizInfo(step);
+    info.options = st.options.map(function(o){ return o.label; });
+    info.glyphOptions = st.options.map(function(o){ return !!o.glyph; });
+    info.answer = st.answer;
+    info.preSound = true;
+    info.explainSpeech = info.explainSpeech;
+    info.contextSpeech = info.contextSpeech;
+    info.passage = null;
+    info.long = false;
+    info.label = cardLabel(step);
+    return info;
+  }
+  var q = step.q; var stx = ensureSt(step);
+  stx.answer = q.answer;
+  var options = q.options || [];
+  var longOpt = options.some(function(o){ return String(o).length > 14; });
+  return {
+    prompt: q.prompt, passage: q.passage || null, options: options, glyphOptions: null, answer: q.answer,
+    explain: q.explain, explainSpeech: q.explain, preSound: false, long: longOpt,
+    bigChar: null, label: cardLabel(step), hint: ''
+  };
+}
+function htmlQuiz(step){
+  var st = ensureSt(step); var info = getQuizInfo(step);
+  var solved = !!st.solved, revealed = !!st.revealed, picks = st.picks || [];
+  var answer = info.answer;
+  if(step.type === 'hanjaQuiz'){
+    SAY = {main: solved ? info.explainSpeech : info.contextSpeech, sub: info.explainSpeech};
+  } else {
+    SAY = {main: info.prompt + (info.passage ? ' ' + info.passage : ''), sub: info.explainSpeech};
+  }
+  var optHtml = '';
+  for(var i=0;i<info.options.length;i++){
+    var cls = 'choice' + (info.glyphOptions && info.glyphOptions[i] ? ' glyph' : '');
+    if(solved && i === answer) cls += ' ok';
+    if(picks.indexOf(i) >= 0) cls += ' warmwrong';
+    var dis = (solved || picks.indexOf(i) >= 0) ? ' disabled' : '';
+    optHtml += '<button class="' + cls + '" data-act="choice" data-i="' + i + '"' + dis + '>' + esc(info.options[i]) + '</button>';
+  }
+  var fb = '';
+  if(solved){
+    if(revealed){
+      fb = '<div class="feedback retry"><div class="fb-main">괜찮아요, 이제 알았지요?</div>' +
+        '<div class="fb-explain">' + esc(info.explain) + (step.type === 'hanjaQuiz' && (step.retryCount || 0) < 2 ? ' · 이 문제는 조금 뒤에 다시 만나요 🔁' : '') + '</div>' +
+        (step.type === 'textbookQuiz' ? '<div class="sound-row compact"><button class="sound-btn" data-act="say" data-rate="1" data-part="sub">🔊 해설 듣기</button><button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="sub">🐢 천천히</button></div>' : '') +
+        '</div>';
+    } else {
+      fb = '<div class="feedback ok"><div class="fb-main">정답이에요! 👏' + (st.xpAwarded ? '<span class="fb-xp">+' + st.xpAwarded + ' XP</span>' : '') + '</div>' +
+        '<div class="fb-explain"' + (step.type === 'textbookQuiz' ? ' id="speakSub"' : '') + '>' + esc(info.explain) + '</div>' +
+        (step.type === 'textbookQuiz' ? '<div class="sound-row compact"><button class="sound-btn" data-act="say" data-rate="1" data-part="sub">🔊 해설 듣기</button><button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="sub">🐢 천천히</button></div>' : '') +
+        '</div>';
+    }
+  } else if(picks.length){
+    fb = '<div class="feedback retry"><div class="fb-main">괜찮아요, 다시 한번!</div>' +
+      (step.type === 'hanjaQuiz' && info.hint ? '<div class="fb-explain">힌트 · ' + esc(info.hint) + '</div>' : '') +
+      '</div>';
+  }
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(info.label) + '</div>' +
+    (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '') +
+    (info.bigChar ? '<div class="quiz-char hanja">' + esc(info.bigChar) + '</div>' : '') +
+    '<div class="q-prompt">' + esc(info.prompt) + '</div>' +
+    (info.passage ? '<div class="story-box passage">' + esc(info.passage) + '</div>' : '') +
+    (info.preSound ? soundRowMini('main') : '') +
+    '<div class="choices' + (info.glyphOptions && info.glyphOptions[0] ? ' glyph-row' : '') + (info.long ? ' long' : '') + '">' + optHtml + '</div>' +
+    fb +
+    '</div>';
+}
+
+function htmlBlock(step){
+  var st = ensureSt(step); var v = blockVocab(step);
+  var chars = v.word.split(''); var n = chars.length;
+  if(!st.pool){
+    st.pool = [];
+    for(var i=0;i<n;i++) st.pool.push({ch: chars[i], used:false});
+    shuffle(st.pool);
+    st.placed = [];
+    st.solved = false; st.wrongCount = 0; st.msg = ''; st.msgCls = ''; st.hintIdx = -1; st.rewarded = false;
+  }
+  SAY = {main: v.reading + '. ' + v.meaning + (v.inner ? '. 속뜻. ' + v.inner : ''), sub: ''};
+  var sizeCls = n >= 5 ? ' len5' : '';
+  var slots = '';
+  for(var s=0;s<n;s++){
+    var cls = 'slot-box';
+    var txt = '';
+    if(st.placed[s] !== undefined){
+      txt = st.pool[st.placed[s]].ch;
+      cls += st.solved ? ' ok' : ' filled';
+      if(!st.solved && st.msgCls === 'retry') cls += ' bad';
+    }
+    if(!st.solved && st.hintIdx === s) cls += ' hint';
+    slots += '<div class="' + cls + '">' + esc(txt) + '</div>';
+  }
+  var tiles = '';
+  for(var t=0;t<st.pool.length;t++){
+    var tile = st.pool[t];
+    var tc = 'tile-btn';
+    if(tile.used) tc += st.solved ? ' done' : ' used';
+    if(st.hintIdx >= 0 && st.hintIdx < n && !st.solved && st.hintTile === t) tc += ' hint';
+    tiles += '<button class="' + tc + '" data-act="block:tile" data-i="' + t + '"' + (st.solved ? ' disabled' : '') + '>' + esc(tile.ch) + '</button>';
+  }
+  var result = '';
+  if(st.solved){
+    if(step.kind === 'idiom'){
+      result = '<div class="block-result"><b>성어 완성! 🎉</b>' + esc(v.word) + '(' + esc(v.reading) + ') · 겉뜻: ' + esc(v.meaning) + ' · 속뜻: ' + esc(v.inner || '') + '</div>';
+    } else {
+      var sref = /확정 아님/.test(v.ssrc || '') ? ' (참고)' : '';
+      var sct = v.structure ? ' · 짜임: ' + esc(v.structure) + sref : '';
+      var sn = structNote(v.ssrc, v.structure);
+      result = '<div class="block-result"><b>단어 완성! 🎉</b>' + esc(v.word) + '(' + esc(v.reading) + ') · ' + esc(v.meaning) + sct + (sn ? '<br>' + esc(sn) : '') + '</div>';
+    }
+  }
+  var msg = st.msg || '';
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '') +
+    '<div class="block-clue">' +
+      '<div class="block-reading">' + esc(v.reading) + '</div>' +
+      '<div class="block-meaning">' + (step.kind === 'idiom' ? '겉뜻: ' : '뜻: ') + esc(v.meaning) + '</div>' +
+      '<span class="block-kind">' + (step.kind === 'idiom' ? '성어' : '단어') + ' · ' + n + '글자</span>' +
+    '</div>' +
+    soundRowMini('main') +
+    '<div class="block-slots' + sizeCls + '">' + slots + '</div>' +
+    '<div class="block-help">' + (st.solved ? '완성했어요!' : '한자 타일을 순서대로 눌러 ‘' + esc(v.reading) + '’를 만들어 보세요.') + '</div>' +
+    (msg ? '<div class="block-msg ' + (st.msgCls || '') + '">' + esc(msg) + '</div>' : '<div class="block-msg"></div>') +
+    (st.solved ? result : '<div class="tile-pool' + sizeCls + '">' + tiles + '</div>' +
+      '<div class="trace-btns"><button class="tbtn hint" data-act="block:hint">💡 힌트 · 다음 글자 보기</button></div>') +
+    '</div>';
+}
+
+function htmlTrace(step){
+  var st = ensureSt(step);
+  var h = findHanja(DATA.lessons[step.l], step.char);
+  var n = strokeCount(step.char);
+  if(st.n === undefined) st.n = n;
+  if(st.done === undefined) st.done = false;
+  if(st.skipped === undefined) st.skipped = false;
+  if(st.msg === undefined) st.msg = '';
+  SAY = {main: h.hun + ' ' + h.eum + '. ' + (h.note || ''), sub: ''};
+  var countTxt = st.done ? (st.skipped ? '전체 글자 보기' : '✓ ' + n + ' / ' + n + '획') : (st.strokes || 0) + ' / ' + n + '획';
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '') +
+    '<div class="sheet-name" style="margin-bottom:2px"><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
+    (h.note ? '<div class="trace-note" style="margin-top:0">' + esc(h.note) + '</div>' : '') +
+    '<div style="margin-top:6px">' + soundRowMini('main') + '</div>' +
+    '<div class="trace-stage' + (st.done ? ' done' : '') + '" id="traceStage"><div class="tian"></div><div class="writer-box" id="traceWriter"></div>' +
+      '<div class="stroke-count" id="traceCount">' + countTxt + '</div><div class="sparkles" id="traceSparkles"></div></div>' +
+    '<div class="trace-msg' + (st.msgCls ? ' ' + st.msgCls : '') + '" id="traceMsg">' + esc(st.msg || '연한 글씨를 따라 손가락으로 한 획씩 써 보세요.') + '</div>' +
+    '<div class="trace-btns">' +
+      '<button class="tbtn hint" data-act="trace:hint">💡 다음 획 힌트</button>' +
+      '<button class="tbtn skip" data-act="trace:skip">⏭ 다음으로</button>' +
+    '</div>' +
+    '<div class="trace-note">틀려도 괜찮아요! 획이 조금 달라도 천천히 다시 그려 보면 돼요.</div>' +
+    '</div>';
+}
+
+function htmlMatch(step){
+  var st = ensureSt(step);
+  if(!st.left){
+    var pairs = step.pairs || [];
+    st.total = pairs.length;
+    st.left = pairs.map(function(p, i){ return {label:p[0], pair:i}; });
+    st.right = pairs.map(function(p, i){ return {label:p[1], pair:i}; });
+    shuffle(st.left); shuffle(st.right);
+    st.matched = {}; st.selL = null; st.selR = null; st.msg = ''; st.msgCls = ''; st.solved = false; st.wrongCount = 0; st.rewarded = false;
+  }
+  var leftCls = (step.kind === 'hanja_hun' || step.kind === 'hanja_eum') ? ' hanja' : '';
+  function tile(side, item, i){
+    var cls = 'match-btn' + (side === 'L' ? leftCls : '');
+    var matched = !!st.matched[item.pair];
+    if(matched) cls += ' done';
+    var sel = side === 'L' ? st.selL === i : st.selR === i;
+    if(sel) cls += ' sel';
+    return '<button class="' + cls + '" data-act="match:tap" data-side="' + side + '" data-i="' + i + '"' + (matched ? ' disabled' : '') + '>' + esc(item.label) + (matched ? ' ✓' : '') + '</button>';
+  }
+  var msg;
+  if(st.solved) msg = '<div class="match-msg">짝을 모두 맞췄어요! 👏</div>';
+  else if(st.msgCls === 'retry') msg = '<div class="match-msg retry">' + esc(st.msg || '괜찮아요, 다시 한번!') + '</div>';
+  else if(st.msg) msg = '<div class="match-msg">' + esc(st.msg) + '</div>';
+  else msg = '<div class="match-msg" style="color:var(--ink-soft)">왼쪽 하나, 오른쪽 하나 — 짝이 맞는 것끼리 눌러요.</div>';
+  var pairsSpeech = (step.pairs || []).map(function(p){ return p[0] + ' ' + p[1]; }).join('. ');
+  if(st.solved) SAY = {main: pairsSpeech, sub: ''};
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    (step.retry ? '<div class="retry-ribbon">🔁 다시 한번 해 볼까요?</div>' : '') +
+    '<div class="q-prompt" style="font-size:18px">짝이 맞는 것끼리 눌러서 이어 보세요.</div>' +
+    '<div class="match-grid">' +
+      '<div class="match-col">' + st.left.map(function(it, i){ return tile('L', it, i); }).join('') + '</div>' +
+      '<div class="match-col">' + st.right.map(function(it, i){ return tile('R', it, i); }).join('') + '</div>' +
+    '</div>' + msg +
+    (st.solved ? soundRowMini('main') : '') +
+    '</div>';
+}
+
+function htmlIdiomMean(step){
+  var l = DATA.lessons[step.l]; var v = findVocab(l, step.w);
+  SAY = {main: v.reading + '. 겉뜻. ' + v.meaning + '. 속뜻. ' + v.inner, sub: ''};
+  var hs = v.word.split('').filter(function(c){ return !!HZ[c]; });
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<div class="word-big hanja" id="speakMain" style="font-size:46px;font-weight:700;line-height:1.2;text-align:center">' + esc(v.word) + '</div>' +
+    '<div class="pron" style="font-size:22px;color:var(--primary);font-weight:800;margin:4px 0 8px;text-align:center">' + esc(v.reading) + '</div>' +
+    '<div class="idiom-box">' +
+      '<div class="idiom-row"><span class="ibadge">겉뜻</span><div>' + esc(v.meaning) + '</div></div>' +
+      '<div class="idiom-row inner"><span class="ibadge">속뜻</span><div class="inner-b">' + esc(v.inner) + '</div></div>' +
+    '</div>' +
+    (v.printed ? '<div class="note-box"><b>교과서 표기 안내</b>교과서에는 ‘' + esc(v.printed) + '’이라는 글자로 인쇄되어 있지만, 한자 카드의 음·뜻은 ‘낮 주’이고 정답 풀이는 ‘' + esc(v.reading) + '’이에요. 표준형은 ' + esc(v.word) + '이에요.</div>' : '') +
+    (hs.length ? '<div class="chip-stroke-row">' + hs.map(function(c){ return '<button class="chip-stroke" data-act="s:strokechar" data-char="' + c + '" data-mode="anim" aria-label="' + c + ' 필순 보기">' + c + '</button>'; }).join('') + '</div><div class="mini-label">글자를 누르면 필순이 열려요</div>' : '') +
+    soundRow(false) +
+    '</div>';
+}
+function htmlIdiomStory(step){
+  var l = DATA.lessons[step.l]; var v = findVocab(l, step.w);
+  SAY = {main: v.origin, sub: v.example};
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<h2 class="card-title">' + esc(v.word) + ' 이야기</h2>' +
+    '<div class="story-box" id="speakMain">' + esc(v.origin) + '</div>' +
+    '<div class="example-box"><div class="ex-tag">예문</div><div class="ex-ko" id="speakSub">' + esc(v.example) + '</div><div class="src">앱에서 새로 쓴 예시 문장이에요 (교과서 예문 아님)</div></div>' +
+    soundRow(true, '예문 듣기') +
+    '</div>';
+}
+function htmlReview(step){
+  var u = DATA.units[step.u]; var r = u.review.summary[step.i];
+  SAY = {main: r, sub: ''};
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<h2 class="card-title">' + esc(u.review.title) + '</h2>' +
+    '<div class="story-box" id="speakMain">' + esc(r) + '</div>' +
+    soundRow(false) +
+    '</div>';
+}
+function htmlCheck(step){
+  var st = ensureSt(step);
+  var ck = step.type === 'check' ? DATA.units[step.u].review.checks[step.i] : DATA.lessons[step.l].checks[step.i];
+  SAY = {main: ck.answer, sub: ''};
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<div class="q-prompt left">정답을 머릿속으로 말해 본 다음, 눌러서 확인해요.</div>' +
+    (!st.revealed
+      ? '<button class="btn ghost big" id="btnReveal" data-act="reveal" style="margin-top:12px">정답 보기 👀</button>'
+      : '<div class="answer-box" id="answerBox" style="margin-top:12px;background:#F3F6FF;border-radius:18px;padding:14px;text-align:left;font-size:18px;line-height:1.55"><div class="q-label" style="margin-bottom:4px">정답</div><div id="speakMain">' + esc(ck.answer) + '</div>' + soundRowMini('main') + '</div>') +
+    '</div>';
+}
+function htmlPlay(step){
+  var u = DATA.units[step.u]; var p = u.play;
+  SAY = {main: p.title + '. ' + p.summary, sub: ''};
+  return '<div class="panel game-panel">' +
+    '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
+    '<h2 class="card-title">' + esc(p.title) + '</h2>' +
+    '<p class="concept-explain" id="speakMain">' + esc(p.summary) + '</p>' +
+    '<div class="play-list"><b>해 볼 것</b><ol style="margin:4px 0 0;padding-left:18px">' + p.how_to.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ol></div>' +
+    (p.evaluation && p.evaluation.length ? '<div class="note-box"><b>이렇게 하면 좋아요</b><ul style="margin:4px 0 0;padding-left:18px">' + p.evaluation.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' : '') +
+    soundRow(false) +
+    '</div>';
+}
+
+/* ---------- render step ---------- */
+function renderStep(keepScroll){
+  if(!sess) return;
+  if(sess.idx >= sess.queue.length){ finishSession(); return; }
+  clearCurTimers();
+  destroyCurWriter();
+  if(sess.cur && sess.cur.mini){ try{ sess.cur.mini.cancelQuiz(); }catch(e){} }
+  var step = sess.queue[sess.idx];
+  ensureSt(step);
+  sess.cur = {step:step, timers:[], writer:null, mini:null};
+  SAY = null;
+  var y = window.scrollY;
+  var body = htmlStep(step);
+  $('viewSession').innerHTML = gameHeader() + '<div class="sess-pad">' + body + '</div>';
+  afterRenderStep(step);
+  updateBar();
+  window.scrollTo(0, keepScroll ? y : 0);
+}
+function afterRenderStep(step){
+  if(step.type === 'meet') initMeetMini(step);
+  else if(step.type === 'trace') initSessionTrace(step);
+}
+function initMeetMini(step){
+  var el = $('meetMini'); if(!el) return;
+  if(!HZ[step.char] || !HAS_HZ){
+    el.innerHTML = '<div class="hanja" style="font-size:64px;line-height:108px;text-align:center;width:100%">' + esc(step.char) + '</div>';
+    return;
+  }
+  var size = el.clientWidth || 108;
+  try{
+    var mini = HanziWriter.create(el, step.char, {width:size, height:size, padding:8, showOutline:true, showCharacter:false, outlineColor:'#D5DFF2', strokeColor:'#2E5FD0', strokeFadeDuration:120, strokeAnimationSpeed:1.8, delayBetweenStrokes:180});
+    sess.cur.mini = mini;
+    mini.animateCharacter({});
+  }catch(e){
+    el.innerHTML = '<div class="hanja" style="font-size:64px;line-height:108px;text-align:center;width:100%">' + esc(step.char) + '</div>';
+  }
+}
+function initSessionTrace(step){
+  var st = ensureSt(step);
+  if(st.done) return;
+  var el = $('traceWriter'); if(!el) return;
+  if(!HZ[step.char] || !HAS_HZ){
+    st.done = true; st.skipped = true;
+    setTraceMsg('이 글자는 필순 데이터가 없어 필순 연습을 건너뛸게요.', '');
+    updateBar();
+    return;
+  }
+  var size = el.clientWidth || 300;
+  var n = strokeCount(step.char); st.n = n;
+  var w;
+  try{
+    w = HanziWriter.create(el, step.char, {width:size, height:size, padding:10, showOutline:true, showCharacter:false, outlineColor:'#C5D2EA', strokeColor:'#2E5FD0', drawingColor:'#3D6FE0', highlightColor:'#FFB020', highlightCompleteColor:'#19A974', drawingWidth:9, strokeWidth:2, outlineWidth:2, leniency:1.6, averageDistanceThreshold:430, showHintAfterMisses:1, markStrokeCorrectAfterMisses:6, strokeFadeDuration:150});
+  }catch(e){ st.done = true; st.skipped = true; setTraceMsg('필순 연습을 시작하지 못했어요.', ''); updateBar(); return; }
+  sess.cur.writer = w;
+  w.quiz({
+    onCorrectStroke: function(d){
+      if(!sess || !sess.cur || sess.cur.writer !== w) return;
+      var cnt = d.strokeNum + 1; st.strokes = cnt;
+      var cEl = $('traceCount'); if(cEl) cEl.textContent = cnt + ' / ' + n + '획';
+      setTraceMsg(cnt >= n ? '다 썼어요!' : (d.mistakesOnStroke === 0 ? '좋아요! 그 획이에요. 이어서 써 봐요.' : '맞았어요! 이어서 다음 획!'), 'ok');
+      if(d.mistakesOnStroke === 0) sfxTick();
+    },
+    onMistake: function(d){
+      if(!sess || !sess.cur || sess.cur.writer !== w) return;
+      setTraceMsg(traceHintText(step.char, d), 'retry');
+    },
+    onComplete: function(){
+      if(!sess || !sess.cur || sess.cur.writer !== w) return;
+      finishTraceStep(step, false);
+    }
+  });
+}
+function setTraceMsg(text, cls){
+  if(sess && sess.cur && sess.cur.step && sess.cur.step.st){ sess.cur.step.st.msg = text; sess.cur.step.st.msgCls = cls || ''; }
+  var el = $('traceMsg'); if(el){ el.textContent = text; el.className = 'trace-msg' + (cls ? ' ' + cls : ''); }
+}
+function finishTraceStep(step, skipped){
+  var st = ensureSt(step); if(st.done) return;
+  st.done = true; st.skipped = !!skipped;
+  var stage = $('traceStage'); if(stage) stage.classList.add('done');
+  var cnt = $('traceCount');
+  if(skipped){
+    try{ if(sess.cur && sess.cur.writer){ sess.cur.writer.cancelQuiz(); sess.cur.writer.showCharacter({duration:150}); } }catch(e){}
+    if(cnt) cnt.textContent = '전체 글자 보기';
+    setTraceMsg('괜찮아요! 글자를 보며 필순을 눈에 익혔어요. 다음에 다시 써 봐요.', '');
+  } else {
+    if(cnt) cnt.textContent = '✓ ' + st.n + ' / ' + st.n + '획';
+    setTraceMsg('반짝! ‘' + step.char + '’을 다 썼어요! 👏', 'ok');
+    showSparkles('traceSparkles');
+    sfxDone();
+    if(!st.rewarded){ st.rewarded = true; addXP(15, true); }
+    var h = findHanja(DATA.lessons[step.l], step.char);
+    curTimer(function(){ speak(h.hun + ' ' + h.eum, 1, null); }, 260);
+  }
+  updateBar();
+}
+
+/* ---------- bottom bar ---------- */
+function canAdvance(step){
+  var st = ensureSt(step);
+  switch(step.type){
+    case 'concept': case 'meet': case 'idiomMean': case 'idiomStory': case 'review': case 'play': return true;
+    case 'check': case 'lcheck': return !!st.revealed;
+    case 'hanjaQuiz': case 'textbookQuiz': return !!st.solved;
+    case 'block': return !!st.solved;
+    case 'trace': return !!st.done;
+    case 'match': return !!st.solved;
+  }
+  return true;
+}
+function updateBar(){
+  var bar = $('gbar'); if(!bar) return;
+  if(curView !== 'session' || !sess || sess.finished || !sess.cur){ bar.innerHTML = ''; document.body.classList.remove('in-session'); return; }
+  document.body.classList.add('in-session');
+  var step = sess.cur.step; var st = ensureSt(step);
+  var can = canAdvance(step);
+  var last = (sess.idx === sess.queue.length - 1);
+  var label = '다음 ▶';
+  switch(step.type){
+    case 'concept': case 'meet': case 'idiomMean': case 'idiomStory': case 'review': case 'play': label = '알겠어요 ▶'; break;
+    case 'check': case 'lcheck': label = can ? '다음 ▶' : '정답을 본 다음에 다음으로'; break;
+    case 'hanjaQuiz': case 'textbookQuiz': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '보기를 골라 봐요'; break;
+    case 'block': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '타일을 순서대로 눌러 봐요'; break;
+    case 'trace': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '따라 쓰면 다음으로 넘어가요'; break;
+    case 'match': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '짝을 모두 찾아 봐요'; break;
+  }
+  bar.innerHTML = '<button class="gbtn primary" data-act="s:next"' + (can ? '' : ' disabled') + '>' + label + '</button>';
+}
+
+/* ---------- handlers ---------- */
+function onChoice(i){
+  if(!sess || !sess.cur) return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  if(st.solved) return;
+  var info = getQuizInfo(step);
+  if(i === info.answer){
+    st.solved = true; st.revealed = false;
+    awardCorrect(step, 10);
+    sfxRight();
+    renderStep(true);
+  } else {
+    st.picks = st.picks || [];
+    if(st.picks.indexOf(i) >= 0) return;
+    st.picks.push(i);
+    if(st.picks.length >= 2){ st.solved = true; st.revealed = true; }
+    onStepMiss(step);
+    renderStep(true);
+  }
+}
+function onBlockTile(i){
+  if(!sess || !sess.cur) return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  if(step.type !== 'block' || st.solved) return;
+  var v = blockVocab(step); var chars = v.word.split(''); var n = chars.length;
+  if(!st.pool || !st.pool[i] || st.pool[i].used) return;
+  if(st.placed.length >= n) return;
+  st.pool[i].used = true;
+  st.placed.push(i);
+  st.hintIdx = -1; st.hintTile = -1;
+  if(st.placed.length === n){
+    var built = st.placed.map(function(k){ return st.pool[k].ch; }).join('');
+    if(built === v.word){
+      st.solved = true; st.msg = '완성했어요! 👏'; st.msgCls = 'ok';
+      awardCorrect(step, 10);
+      sfxRight();
+      renderStep(true);
+      return;
+    } else {
+      st.msg = '괜찮아요, 다시 한번! 순서를 다시 볼까요?'; st.msgCls = 'retry';
+      onStepMiss(step);
+      renderStep(true);
+      curTimer(function(){
+        if(!sess || !sess.cur || sess.cur.step !== step) return;
+        if(st.solved) return;
+        st.placed.forEach(function(k){ st.pool[k].used = false; });
+        st.placed = [];
+        st.msg = ''; st.msgCls = '';
+        renderStep(true);
+      }, 750);
+      return;
+    }
+  }
+  renderStep(true);
+}
+function onBlockHint(){
+  if(!sess || !sess.cur) return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  if(step.type !== 'block' || st.solved) return;
+  var v = blockVocab(step); var chars = v.word.split(''); var n = chars.length;
+  var pos = st.placed.length; if(pos >= n) return;
+  var need = chars[pos]; var tileIdx = -1;
+  for(var t=0;t<st.pool.length;t++){ if(!st.pool[t].used && st.pool[t].ch === need){ tileIdx = t; break; } }
+  if(tileIdx < 0) return;
+  st.hintIdx = pos; st.hintTile = tileIdx;
+  st.msg = '이번 칸에는 ‘' + need + '’ 글자예요!'; st.msgCls = '';
+  renderStep(true);
+}
+function onMatchTap(side, i){
+  if(!sess || !sess.cur) return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  if(step.type !== 'match' || st.solved) return;
+  var item = side === 'L' ? st.left[i] : st.right[i];
+  if(!item || st.matched[item.pair]) return;
+  if(side === 'L') st.selL = (st.selL === i ? null : i); else st.selR = (st.selR === i ? null : i);
+  if(st.selL !== null && st.selR !== null){
+    var a = st.left[st.selL], b = st.right[st.selR];
+    if(a.pair === b.pair){
+      st.matched[a.pair] = true; st.msg = '짝을 찾았어요! 👏'; st.msgCls = 'ok';
+      sfxTick();
+    } else {
+      st.msg = '괜찮아요, 다시 한번!'; st.msgCls = 'retry';
+      st.wrongCount = (st.wrongCount || 0) + 1;
+      if(st.wrongCount === 1) resetCombo();
+      var pair = step.pairs[a.pair] || step.pairs[b.pair];
+      var hc = pair[0].split('').filter(function(c){ return !!CHAR_INDEX[c]; });
+      if(step.kind === 'hanja_hun' || step.kind === 'hanja_eum') addSrsChar(pair[0]);
+      if(sess.mode === 'review' && sess.reviewPerfect){ hc.forEach(function(c){ if(sess.reviewPerfect.hasOwnProperty(c)) sess.reviewPerfect[c] = false; }); }
+    }
+    st.selL = null; st.selR = null;
+    if(Object.keys(st.matched).length === st.total){
+      st.solved = true; st.msg = '짝을 모두 맞췄어요! 👏'; st.msgCls = 'ok';
+      awardCorrect(step, 15);
+      sfxRight();
+    }
+  } else { st.msg = ''; st.msgCls = ''; }
+  renderStep(true);
+}
+function onReveal(){
+  if(!sess || !sess.cur) return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  st.revealed = true;
+  renderStep(true);
+}
+function onTraceHint(){
+  if(!sess || !sess.cur || !sess.cur.writer) return;
+  var w = sess.cur.writer; var idx = currentStrokeIndex(w);
+  try{ w.highlightStroke(idx); }catch(e){}
+  setTraceMsg('반짝! 노란색 획을 따라 그려 봐요.', '');
+}
+function onTraceSkip(){
+  if(!sess || !sess.cur || sess.cur.step.type !== 'trace') return;
+  var step = sess.cur.step; var st = ensureSt(step);
+  if(st.done) return;
+  finishTraceStep(step, true);
+}
+function onSessionNext(){
+  if(!sess || sess.finished || !sess.cur) return;
+  var step = sess.cur.step;
+  if(!canAdvance(step)) return;
+  sess.doneCount++;
+  sess.idx++;
+  if(sess.idx >= sess.queue.length){ finishSession(); return; }
+  renderStep(false);
+}
+function sessionExit(){
+  if(!sess){ goHome(); return; }
+  if(!sess.finished && sess.idx > 0){
+    var msg = sess.mode === 'review'
+      ? '복습을 그만 볼까요? 지금까지 맞힌 것은 이번엔 저장되지 않아요.'
+      : 'Day ' + sess.day + ' 학습을 그만 볼까요? 도장은 아직 찍히지 않아요.';
+    var ok = true;
+    try{ ok = window.confirm(msg); }catch(e){ ok = true; }
+    if(!ok) return;
+  }
+  var back = navStack.length ? navStack[navStack.length - 1] : 'home';
+  stopSession();
+  if(back === 'map'){ goBack(); } else if(back === 'dict'){ goBack(); } else { goHome(); }
+}
+
+/* ---------- FINISH ---------- */
+function finishSession(){
+  if(!sess) return;
+  var s = sess;
+  clearCurTimers(); destroyCurWriter();
+  s.finished = true;
+  document.body.classList.remove('in-session');
+  if($('gbar')) $('gbar').innerHTML = '';
+  if(s.mode === 'day'){
+    s.res = autoStamp(s.day);
+    var tq = DATA.subway.transfer[(s.day * 7) % DATA.subway.transfer.length];
+    restQ = {q:tq, picks:[], solved:false};
+  } else if(s.mode === 'review'){
+    var grad = 0, left = 0;
+    Object.keys(s.reviewPerfect || {}).forEach(function(c){
+      if(s.reviewPerfect[c]){
+        if(srsState.chars[c]){ delete srsState.chars[c]; grad++; }
+      } else if(srsState.chars[c]){
+        var it = srsState.chars[c]; it.lastReview = todayStr(); it.reviews = (it.reviews || 0) + 1; left++;
+      }
+    });
+    saveSrs();
+    s.reviewResult = {grad:grad, left:left};
+  }
+  setView('session', {noPush:true});
+  renderFinish();
+}
+function subqFeedback(state){
+  if(state.solved){
+    return '<div class="feedback ok"><div class="fb-main">정답이에요! 🚇</div><div class="fb-explain">' + esc(state.q.explain) + '</div></div>';
+  }
+  if(state.picks.length){
+    return '<div class="feedback retry"><div class="fb-main">아쉬워요! 다시 한 번 골라 볼까요?</div></div>';
+  }
+  return '';
+}
+function subqChoicesHTML(state, act){
+  var longOpt = state.q.options.some(function(o){ return String(o).length > 14; });
+  return '<div class="choices' + (longOpt ? ' long' : '') + '">' +
+    state.q.options.map(function(o, i){
+      var cls = 'choice';
+      if(state.solved && i === state.q.answer) cls += ' ok';
+      if(state.picks.indexOf(i) >= 0) cls += ' warmwrong';
+      var dis = (state.solved || state.picks.indexOf(i) >= 0) ? ' disabled' : '';
+      return '<button class="' + cls + '" data-act="' + act + '" data-i="' + i + '"' + dis + '>' + esc(o) + '</button>';
+    }).join('') + '</div>';
+}
+function onRestChoice(i){
+  if(!restQ || restQ.solved) return;
+  if(i === restQ.q.answer){ restQ.solved = true; }
+  else if(restQ.picks.indexOf(i) < 0){ restQ.picks.push(i); }
+  renderFinish(true);
+}
+function renderFinish(keepScroll){
+  if(!sess) return;
+  var s = sess;
+  var y = window.scrollY;
+  var html = '';
+  if(s.mode === 'day'){
+    var d = dayData(s.day); var st = stationOfDay(s.day);
+    var cnt = stampedCount(); var res = s.res || {added:false, milestone:null};
+    var msText = res.milestone ? milestoneText(res.milestone) : '';
+    var rv = srsCount();
+    html =
+      '<div class="panel finish-card">' +
+        '<div class="stamp-big">🎫</div>' +
+        '<h2 class="finish-title">Day ' + s.day + ' 도착!</h2>' +
+        '<p class="finish-sub">' + (res.added ? '오늘 게임 세션을 마쳤어요. 도장이 쾅! 찍혔어요.' : '다시 한 번 완주했어요! 도장은 이미 찍혀 있어요.') + '</p>' +
+        '<div class="finish-stats"><div class="xp">⭐ XP +' + s.xp + '</div><div>🔥 최고 ' + s.bestCombo + '콤보</div><div>🎯 한 번에 ' + s.firstTry + '개</div><div>🎫 ' + cnt + '/40</div></div>' +
+        (msText ? '<div class="ms-banner">' + esc(msText) + '</div>' : '') +
+        (s.day === 40 ? '<div class="ms-banner gold">🏆 40일 완주! 여준이 한문 1호선 종점에 도착했어요!</div>' : '') +
+        '<div class="restcard" id="restCard">' +
+          '<div class="q-label">🚇 쉬어가기 · 수도권 지하철 퀴즈</div>' +
+          '<div class="q-prompt">' + esc(restQ.q.prompt) + '</div>' +
+          subqChoicesHTML(restQ, 'restq:choice') +
+          subqFeedback(restQ) +
+        '</div>' +
+        '<div class="finish-btns">' +
+          (rv ? '<button class="btn warm big" data-act="finish:review">🔁 헷갈린 한자 복습 ' + rv + '자</button>' : '') +
+          '<button class="btn primary big" data-act="finish:home">🏠 홈으로</button>' +
+          '<button class="btn ghost big" data-act="finish:stamp">🎫 40일 도장판 보기</button>' +
+          '<button class="btn ghost big" data-act="finish:map">🚇 전체 노선도</button>' +
+        '</div>' +
+      '</div>';
+  } else {
+    var rr = s.reviewResult || {grad:0, left:0};
+    html =
+      '<div class="panel finish-card">' +
+        '<div class="stamp-big">🔁</div>' +
+        '<h2 class="finish-title">헷갈린 한자 복습 완료!</h2>' +
+        '<p class="finish-sub">' + (rr.left > 0 ? '복습함에 ' + rr.left + '자가 남았어요. 두 문제를 모두 맞히면 복습함에서 졸업해요!' : '복습함을 모두 비웠어요! 정말 대단해요!') + '</p>' +
+        '<div class="finish-stats"><div class="xp">🎓 ' + rr.grad + '자 졸업</div><div class="xp">⭐ XP +' + s.xp + '</div><div>🔥 최고 ' + s.bestCombo + '콤보</div><div>🎯 한 번에 ' + s.firstTry + '개</div></div>' +
+        '<div class="note-box">졸업한 글자는 복습함에서 빠졌어요. 아직 남은 글자는 홈의 ‘헷갈린 한자 복습’에서 다시 볼 수 있어요.</div>' +
+        '<div class="finish-btns">' +
+          '<button class="btn primary big" data-act="finish:home">🏠 홈으로</button>' +
+          '<button class="btn ghost big" data-act="finish:dict">✍️ 필순 도감 보기</button>' +
+        '</div>' +
+      '</div>';
+  }
+  $('viewSession').innerHTML = html;
+  window.scrollTo(0, keepScroll ? y : 0);
+}
+
+/* ---------- STAMP BOARD ---------- */
+function renderStamp(){
+  var cnt = stampedCount(); var st = streak(); var nd = nextDay();
+  var html =
+    '<header class="top"><div class="top-row">' +
+      '<button class="back" data-act="nav:back" aria-label="뒤로">←</button>' +
+      '<h1 class="top-title">🎫 40일 도장판</h1><span class="top-spacer"></span>' +
+    '</div></header>' +
+    '<div class="stamp-summary">' +
+      '<div class="stamp-top"><div class="stamp-num"><b>' + cnt + '</b> / 40일 완주</div><div class="streak-chip">🔥 연속 ' + st + '일</div></div>' +
+      '<div class="progress"><i style="width:' + Math.round(cnt/40*100) + '%"></i></div>' +
+      '<div class="ms-row">' + MS.map(function(m){
+          return '<div class="ms' + (cnt >= m ? ' on' : '') + '"><span class="m-ico">' + MS_ICON[m] + '</span>' + m + '일</div>';
+        }).join('') + '</div>' +
+      (function(){
+        var next = MS.filter(function(m){ return cnt < m; })[0];
+        if(next) return '<div class="ms-banner">다음 목표까지 ' + (next - cnt) + '일! ' + MS_ICON[next] + ' ' + next + '일 배지</div>';
+        return '<div class="ms-banner gold">🏆 40일 완주! 정말 대단해요!</div>';
+      })() +
+    '</div>' +
+    '<div class="stamp-legend">칸을 누르면 <b>수동 도장</b>(종이 워크북·엄마 확인)이 찍히거나 지워져요.<br>Day 학습을 끝내면 <b>자동 도장</b>이 찍혀요. ✋ 표시는 수동 도장이에요.</div>';
+
+  DATA.stations.forEach(function(s){
+    var from = (s.id-1)*10 + 1, to = s.id*10; var done = 0;
+    for(var d=from; d<=to; d++) if(isStamped(d)) done++;
+    html += '<div class="stamp-section" style="border-top-color:' + s.color + '">' +
+      '<h3><span class="ss-name"><span style="color:' + s.color + '">' + esc(s.no) + '</span> ' + esc(s.name) + '</span><span>' + done + '/10</span></h3>' +
+      '<div class="stamp-grid">';
+    for(var d=from; d<=to; d++){
+      var auto = isAuto(d), man = isManual(d), stamped = auto || man;
+      var cls = 'stamp-cell' + (stamped ? ' stamped' : '') + ((man && !auto) ? ' manual-only' : '') + (d === nd ? ' next' : '');
+      var mark = stamped ? (auto ? '✓' : '✋') : '+';
+      var sub = auto ? (shortDate(stampOf(d).auto)) : (man ? '엄마 확인' : (d === nd ? '오늘 차례' : ''));
+      html += '<button class="' + cls + '" data-act="stamp:toggle" data-day="' + d + '" aria-label="Day ' + d + ' 도장">' +
+        '<span class="sc-day">Day ' + d + '</span>' +
+        '<span class="sc-mark">' + mark + '</span>' +
+        '<span class="sc-sub">' + esc(sub) + '</span>' +
+        (auto && man ? '<span class="sc-hand">✋</span>' : '') +
+        '</button>';
+    }
+    html += '</div></div>';
+  });
+  html += '<button class="link-btn" data-act="stamp:reset">40일 도장 모두 지우기</button>';
+  $('viewStamp').innerHTML = html;
+}
+function onStampToggle(day){
+  var s = stampState.stamps[String(day)] || {};
+  var before = stampedCount();
+  if(s.manual){
+    delete s.manual;
+    if(s.auto) stampState.stamps[String(day)] = s; else delete stampState.stamps[String(day)];
+    saveStamp();
+    toast('Day ' + day + ' 수동 도장을 지웠어요');
+  } else {
+    s.manual = todayStr(); stampState.stamps[String(day)] = s; saveStamp();
+    var after = stampedCount();
+    var ms = null; MS.forEach(function(m){ if(!ms && before < m && after >= m) ms = m; });
+    toast(ms ? milestoneText(ms) : '✋ Day ' + day + ' 수동 도장! (종이 워크북·엄마 확인)');
+  }
+  var y = window.scrollY;
+  renderStamp();
+  window.scrollTo(0, y);
+}
+
+/* ---------- PERF (수행평가 연습) ---------- */
+function renderPerfMenu(){
+  perfS = null; subS = null;
+  var html =
+    '<header class="top"><div class="top-row">' +
+      '<button class="back" data-act="nav:back" aria-label="뒤로">←</button>' +
+      '<h1 class="top-title">📝 수행평가 연습</h1><span class="top-spacer"></span>' +
+    '</div></header>' +
+    '<div class="panel">' +
+      '<h2 class="card-title">상원중 1학년 한문 수행평가</h2>' +
+      '<p class="concept-explain">2026학년도 1학년 한문은 지필고사 없이 <b>수행평가 100%</b>예요. <b>성찰 일지 쓰기 50점</b> + <b>형성평가 50점</b>이에요. (2027학년도에는 시수·평가계획이 달라질 수 있어요.)</p>' +
+      '<div class="perf-weights"><div><b>50</b>성찰 일지 쓰기</div><div><b>50</b>형성평가</div></div>' +
+      '<button class="perf-btn" data-act="perf:journal"><span class="p-ico">📓</span><span class="p-txt"><b>① 성찰 일지 쓰기 연습</b><small>한자의 모양·음·뜻 + 만들어진 원리 · 5글자</small></span><span class="go">▶</span></button>' +
+      '<button class="perf-btn" data-act="perf:formation"><span class="p-ico">✅</span><span class="p-txt"><b>② 형성평가 연습</b><small>단어의 짜임 + 성어의 겉뜻·속뜻·유래 · 8문제</small></span><span class="go">▶</span></button>' +
+      '<div class="note-box">연습 기록 · 성찰 일지 ' + (progState.perf.journal || 0) + '번 · 형성평가 ' + (progState.perf.formation || 0) + '번</div>' +
+      '<div class="note-box"><b>성찰 일지 쓰기</b>한자의 모양·음·뜻을 구별하고, 한자가 만들어진 원리(상형·지사·회의·형성)를 구별할 수 있어야 해요. (교과서가 직접 밝힌 원리가 있는 한자들로 연습해요.)</div>' +
+      '<div class="note-box"><b>형성평가</b>단어의 짜임(병렬·수식·주술·술목·술보)을 구별하고, 성어의 겉뜻·속뜻·유래를 읽고 풀이할 수 있어야 해요.</div>' +
+    '</div>';
+  $('viewPerf').innerHTML = html;
+}
+function perfHeader(title){
+  return '<header class="top"><div class="top-row">' +
+    '<button class="back" data-act="perf:back" aria-label="뒤로">←</button>' +
+    '<h1 class="top-title">' + esc(title) + '</h1><span class="top-spacer"></span>' +
+  '</div></header>';
+}
+function journalQ(c, sub){
+  if(sub === 0) return {prompt: "한자 '" + c.char + "'의 음은 무엇일까요?", options: c.eumOptions, answer: c.eumAns,
+                        explain: c.char + ' — ' + c.hun + ' ' + c.eum + ' (' + c.strokes + '획)'};
+  if(sub === 1) return {prompt: "한자 '" + c.char + "'의 뜻은 무엇일까요?", options: c.hunOptions, answer: c.hunAns,
+                        explain: c.char + ' — ' + c.hun + ' ' + c.eum + ' (' + c.strokes + '획)'};
+  var opts = ['상형','지사','회의','형성'];
+  return {prompt: "한자 '" + c.char + "' — 만들어진 원리는 무엇일까요?", options: opts, answer: opts.indexOf(c.principle),
+          explain: c.char + '(' + c.hun + ' ' + c.eum + ') — ' + c.note + ' (' + c.psrc + ')'};
+}
+function startJournal(){
+  var pool = shuffle(DATA.perf.journal.slice()).slice(0, 5);
+  perfS = {mode:'journal', chars: pool, ci: 0, sub: 0, solved: false, picks: [], ans: {}, stage: 'q', revealed: false};
+  setView('perf', {noPush:true});
+  renderPerfSession();
+}
+function startFormation(){
+  var f = DATA.perf.formation;
+  var struct = shuffle(f.struct.slice()).slice(0, 4);
+  var origin = shuffle(f.idioms.filter(function(q){ return q.t === 'idiom_origin'; })).slice(0, 2);
+  var other = shuffle(f.idioms.filter(function(q){ return q.t !== 'idiom_origin'; })).slice(0, 2);
+  perfS = {mode:'formation', qs: shuffle(struct.concat(origin, other)), qi: 0, solved: false, picks: [], revealed: false};
+  setView('perf', {noPush:true});
+  renderPerfSession();
+}
+function perfChoicesHTML(q, state, act){
+  var longOpt = q.options.some(function(o){ return String(o).length > 14; });
+  return '<div class="choices' + (longOpt ? ' long' : '') + '">' +
+    q.options.map(function(o, i){
+      var cls = 'choice';
+      if(state.solved && i === q.answer) cls += ' ok';
+      if(state.picks.indexOf(i) >= 0) cls += ' warmwrong';
+      var dis = (state.solved || state.picks.indexOf(i) >= 0) ? ' disabled' : '';
+      return '<button class="' + cls + '" data-act="' + act + '" data-i="' + i + '"' + dis + '>' + esc(o) + '</button>';
+    }).join('') + '</div>';
+}
+function perfFeedback(q, state){
+  if(state.solved){
+    return '<div class="feedback ' + (state.revealed ? 'retry' : 'ok') + '"><div class="fb-main">' + (state.revealed ? '괜찮아요! 이제 알았지요?' : '정답이에요! 👏') + '</div><div class="fb-explain">' + esc(q.explain) + '</div></div>';
+  }
+  if(state.picks.length) return '<div class="feedback retry"><div class="fb-main">괜찮아요, 다시 한번!</div></div>';
+  return '';
+}
+function renderPerfSession(){
+  if(!perfS){ renderPerfMenu(); return; }
+  var html;
+  if(perfS.mode === 'journal'){
+    if(perfS.stage === 'done'){ html = perfDoneHTML('📓', '성찰 일지 연습 완료!', '한자 5글자의 모양·음·뜻과 원리를 모두 봤어요.'); }
+    else if(perfS.stage === 'summary'){
+      var c = perfS.chars[perfS.ci];
+      html = perfHeader('📓 성찰 일지 쓰기 연습') +
+        '<div class="panel center">' +
+          '<div class="q-label">성찰 일지 · ' + (perfS.ci + 1) + '/' + perfS.chars.length + '</div>' +
+          '<div class="hanja-big small" id="speakMain">' + esc(c.char) + '</div>' +
+          '<div class="js-table">' +
+            '<div><span>모양</span><b class="hanja">' + esc(c.char) + '</b></div>' +
+            '<div><span>음</span><b>' + esc(c.eum) + '</b></div>' +
+            '<div><span>뜻</span><b>' + esc(c.hun) + '</b></div>' +
+            '<div><span>원리</span><b>' + esc(c.principle) + '</b></div>' +
+          '</div>' +
+          '<div class="note-box"><b>한 줄 설명</b>' + esc(c.note) + '</div>' +
+          '<div class="sound-row"><button class="sound-btn" data-act="perf:sayhl" data-rate="1">🔊 한 줄 설명 듣기</button><button class="sound-btn slow" data-act="perf:sayhl" data-rate="0.7">🐢 천천히</button></div>' +
+          '<button class="btn primary big" style="margin-top:14px" data-act="perf:next">' + (perfS.ci < perfS.chars.length - 1 ? '다음 글자 ▶' : '연습 마치기 🎉') + '</button>' +
+        '</div>';
+    } else {
+      var cq = perfS.chars[perfS.ci];
+      var q = journalQ(cq, perfS.sub);
+      var st = {solved: perfS.solved, picks: perfS.picks, revealed: perfS.revealed};
+      var labels = ['음', '뜻', '원리'];
+      html = perfHeader('📓 성찰 일지 쓰기 연습') +
+        '<div class="panel center">' +
+          '<div class="q-label">성찰 일지 · ' + (perfS.ci + 1) + '/' + perfS.chars.length + ' · ' + labels[perfS.sub] + ' 고르기</div>' +
+          '<div class="jslots">' +
+            '<div class="jslot on"><span>모양</span><b class="hanja">' + esc(cq.char) + '</b></div>' +
+            '<div class="jslot' + (perfS.ans.eum ? ' on' : '') + '"><span>음</span><b>' + (perfS.ans.eum ? esc(cq.eum) : '?') + '</b></div>' +
+            '<div class="jslot' + (perfS.ans.hun ? ' on' : '') + '"><span>뜻</span><b>' + (perfS.ans.hun ? esc(cq.hun) : '?') + '</b></div>' +
+          '</div>' +
+          '<div class="q-prompt" style="margin-top:12px">' + esc(q.prompt) + '</div>' +
+          perfChoicesHTML(q, st, 'perf:choice') +
+          perfFeedback(q, st) +
+          '<button class="btn primary big" style="margin-top:14px" data-act="perf:next" ' + (perfS.solved ? '' : 'disabled') + '>' + (perfS.solved ? (perfS.sub < 2 ? '다음 ▶' : '성찰 일지 쓰기 ▶') : '보기를 고르면 다음으로') + '</button>' +
+        '</div>';
+    }
+  } else {
+    if(perfS.stage === 'done'){ html = perfDoneHTML('✅', '형성평가 연습 완료!', '단어의 짜임과 성어의 겉뜻·속뜻·유래를 모두 풀었어요.'); }
+    else {
+      var fq = perfS.qs[perfS.qi];
+      var fst = {solved: perfS.solved, picks: perfS.picks, revealed: perfS.revealed};
+      var kind = fq.t === 'vocab_struct' ? '단어의 짜임' : (fq.t === 'idiom_origin' ? '성어의 유래' : '성어의 뜻');
+      html = perfHeader('✅ 형성평가 연습') +
+        '<div class="panel">' +
+          '<div class="q-label">형성평가 · ' + (perfS.qi + 1) + '/' + perfS.qs.length + ' · ' + kind + '</div>' +
+          '<div class="q-prompt">' + esc(fq.prompt) + '</div>' +
+          (fq.passage ? '<div class="story-box passage">' + esc(fq.passage) + '</div>' : '') +
+          perfChoicesHTML(fq, fst, 'perf:choice') +
+          perfFeedback(fq, fst) +
+          '<button class="btn primary big" style="margin-top:14px" data-act="perf:next" ' + (perfS.solved ? '' : 'disabled') + '>' + (perfS.solved ? (perfS.qi < perfS.qs.length - 1 ? '다음 ▶' : '연습 마치기 🎉') : '보기를 고르면 다음으로') + '</button>' +
+        '</div>';
+    }
+  }
+  $('viewPerf').innerHTML = html;
+  window.scrollTo(0, 0);
+}
+function perfDoneHTML(ico, title, sub){
+  return '<div class="panel perf-result">' +
+    '<div class="big">' + ico + '</div>' +
+    '<h2>' + esc(title) + '</h2>' +
+    '<p>' + esc(sub) + '</p>' +
+    '<div class="note-box">잘했어요! 틀린 문제는 다음에 한 번 더 보면 돼요.</div>' +
+    '<div class="finish-btns">' +
+      '<button class="btn primary big" data-act="perf:again">🔁 한 번 더 연습</button>' +
+      '<button class="btn ghost big" data-act="perf:menu">📝 수행평가 메뉴</button>' +
+      '<button class="btn ghost big" data-act="nav:home">🏠 홈으로</button>' +
+    '</div></div>';
+}
+function onPerfChoice(i){
+  if(!perfS) return;
+  if(perfS.mode === 'journal'){
+    if(perfS.stage !== 'q' || perfS.solved) return;
+    var cq = perfS.chars[perfS.ci]; var q = journalQ(cq, perfS.sub);
+    if(i === q.answer){
+      perfS.solved = true;
+      if(perfS.sub === 0) perfS.ans.eum = true;
+      if(perfS.sub === 1) perfS.ans.hun = true;
+    } else {
+      perfS.picks.push(i);
+      if(perfS.picks.length >= 2){ perfS.solved = true; perfS.revealed = true;
+        if(perfS.sub === 0) perfS.ans.eum = true; if(perfS.sub === 1) perfS.ans.hun = true; }
+    }
+  } else {
+    if(perfS.stage === 'done' || perfS.solved) return;
+    var fq = perfS.qs[perfS.qi];
+    if(i === fq.answer){ perfS.solved = true; }
+    else { perfS.picks.push(i); if(perfS.picks.length >= 2){ perfS.solved = true; perfS.revealed = true; } }
+  }
+  renderPerfSession();
+}
+function onPerfNext(){
+  if(!perfS) return;
+  if(perfS.mode === 'journal'){
+    if(perfS.stage === 'summary'){
+      if(perfS.ci < perfS.chars.length - 1){ perfS.ci++; perfS.sub = 0; perfS.solved = false; perfS.picks = []; perfS.ans = {}; perfS.revealed = false; perfS.stage = 'q'; }
+      else { perfS.stage = 'done'; progState.perf.journal = (progState.perf.journal || 0) + 1; saveProg(); }
+    } else if(perfS.stage === 'q'){
+      if(!perfS.solved) return;
+      if(perfS.sub < 2){ perfS.sub++; perfS.solved = false; perfS.picks = []; perfS.revealed = false; }
+      else { perfS.stage = 'summary'; }
+    }
+  } else if(perfS.mode === 'formation'){
+    if(perfS.stage === 'done' || !perfS.solved) return;
+    if(perfS.qi < perfS.qs.length - 1){ perfS.qi++; perfS.solved = false; perfS.picks = []; perfS.revealed = false; }
+    else { perfS.stage = 'done'; progState.perf.formation = (progState.perf.formation || 0) + 1; saveProg(); }
+  }
+  renderPerfSession();
+}
+function perfBack(){
+  if(!perfS){ goBack(); return; }
+  perfS = null; renderPerfMenu();
+}
+
+/* ---------- SUBWAY QUIZ (standalone) ---------- */
+function startSubq(){
+  var tr = shuffle(DATA.subway.transfer.slice()).slice(0, 4);
+  var b = shuffle(DATA.subway.boss.slice())[0];
+  subS = {qs: shuffle(tr.concat([b])), i: 0, picks: [], solved: false, done: false};
+  setView('subq');
+  renderSubq();
+}
+function renderSubq(){
+  if(!subS) return;
+  var html = '<header class="top"><div class="top-row">' +
+    '<button class="back" data-act="nav:back" aria-label="뒤로">←</button>' +
+    '<h1 class="top-title">🚇 수도권 지하철 퀴즈</h1><span class="top-spacer"></span>' +
+  '</div></header>';
+  if(subS.done){
+    html += '<div class="panel perf-result">' +
+      '<div class="big">🚇</div>' +
+      '<h2>지하철 퀴즈 완주!</h2>' +
+      '<p>' + subS.qs.length + '문제를 모두 풀었어요. 다음에 또 쉬어가요!</p>' +
+      '<div class="finish-btns">' +
+        '<button class="btn primary big" data-act="subq:again">🔁 다른 문제로 한 번 더</button>' +
+        '<button class="btn ghost big" data-act="nav:back">🗺️ 노선도로 돌아가기</button>' +
+      '</div></div>';
+    $('viewSubq').innerHTML = html; window.scrollTo(0,0); return;
+  }
+  var q = subS.qs[subS.i];
+  var st = {q: q, picks: subS.picks, solved: subS.solved};
+  html += '<div class="panel">' +
+    '<div class="q-label">' + (subS.i + 1) + ' / ' + subS.qs.length + ' · 검증된 노선 정보 (2026-12-24 기준)</div>' +
+    '<div class="q-prompt">' + esc(q.prompt) + '</div>' +
+    subqChoicesHTML(st, 'subq:choice') +
+    subqFeedback(st) +
+    '<button class="btn primary big" style="margin-top:14px" data-act="subq:next" ' + (subS.solved ? '' : 'disabled') + '>' + (subS.solved ? (subS.i < subS.qs.length - 1 ? '다음 문제 ▶' : '결과 보기') : '보기를 고르면 다음으로') + '</button>' +
+    '</div>';
+  $('viewSubq').innerHTML = html; window.scrollTo(0, 0);
+}
+function onSubqChoice(i){
+  if(!subS || subS.done || subS.solved) return;
+  var q = subS.qs[subS.i];
+  if(i === q.answer) subS.solved = true;
+  else if(subS.picks.indexOf(i) < 0) subS.picks.push(i);
+  renderSubq();
+}
+function onSubqNext(){
+  if(!subS || !subS.solved) return;
+  if(subS.i < subS.qs.length - 1){ subS.i++; subS.picks = []; subS.solved = false; }
+  else subS.done = true;
+  renderSubq();
+}
+
+/* ---------- MODALS ---------- */
+function openModal(html){
+  $('modal').innerHTML = html;
+  $('modalBg').classList.remove('hidden');
+  document.body.classList.add('modal-open');
+}
+function closeModal(){
+  $('modalBg').classList.add('hidden');
+  document.body.classList.remove('modal-open');
+}
+function guideModal(){
+  openModal(
+    '<h2>🧭 학습 안내</h2>' +
+    '<p><b>여준이 한문 1호선 v2</b>는 하루에 딱 한 세션, 10~15분만 보면 되도록 만들었어요.</p>' +
+    '<h3>이렇게 써요</h3>' +
+    '<ol>' +
+      '<li><b>홈</b>에서 오늘의 Day 버튼 하나만 누르면 게임 세션이 시작돼요. (한 화면에 한 가지 과제!)</li>' +
+      '<li><b>👀 만남 카드</b>: 큰 한자, 소리(1.0x·0.7x), 필순 미니 자동 재생, 뜻·이야기와 쓰이는 곳을 함께 봐요. <b>▶ 필순 보기</b>·<b>✍️ 따라 쓰기</b>는 바로 열려요.</li>' +
+      '<li><b>🎯 양방향 한자 퀴즈</b>: 한자 → 훈·음, 훈·음 → 한자. 비슷하게 생긴 글자를 보기로 섞어요.</li>' +
+      '<li><b>✍️ 손가락 따라쓰기</b>: 연한 글씨 위를 손가락으로 한 획씩 따라 써요. 언제든 <b>💡 다음 획 힌트</b>, <b>⏭ 다음으로</b>를 누를 수 있고, 판정은 아주 넉넉해요.</li>' +
+      '<li><b>🧱 한자 블록 조립</b>: 뜻을 보고 한자 타일을 순서대로 눌러 단어·성어를 만들어요.</li>' +
+      '<li><b>🧩 짝 맞추기</b>: 타이머 없이 짝을 찾아요.</li>' +
+      '<li>틀려도 빨간 X·감점·타이머·하트가 없어요. 2~3문제 뒤에 <b>같은 문제를 다시 만나</b> 맞혀 보면 돼요.</li>' +
+      '<li>한 번에 못 맞힌 한자는 <b>🔁 헷갈린 한자 복습</b>에 자동으로 모여요. 홈에서 한 번에 다시 시작할 수 있어요.</li>' +
+      '<li>Day를 마치면 도장이 <b>자동으로</b> 찍혀요. 종이 워크북을 했거나 엄마가 확인해 준 날은 <b>🎫 40일 도장판</b>에서 칸을 눌러 <b>수동 도장</b>(✋)을 찍어요.</li>' +
+    '</ol>' +
+    '<h3>40일 코스 (1호선 4개 역)</h3>' +
+    '<ul>' +
+      '<li><b>1역 한문의 첫걸음</b> (Day 1~10) — Ⅰ단원: 한자의 3요소(모양·음·뜻), 생활 속 한자</li>' +
+      '<li><b>2역 한자의 탄생</b> (Day 11~20) — Ⅱ단원: 상형·지사·회의·형성</li>' +
+      '<li><b>3역 생활 속 한자 어휘</b> (Day 21~30) — Ⅲ단원: 단어의 짜임(병렬·수식·주술·술목·술보)</li>' +
+      '<li><b>4역 이야기와 성어</b> (Day 31~40) — Ⅳ단원: 성어 15개(겉뜻·속뜻·유래·예문) + 종합 복습</li>' +
+    '</ul>' +
+    '<h3>✍️ 필순 도감</h3>' +
+    '<p>219자를 1역~4역 단원별로 모았어요. 아무 글자나 누르면 <b>필순 애니메이션</b>(보통·천천히)과 <b>따라 쓰기</b>, 소리, 쓰이는 단어가 바로 열려요.</p>' +
+    '<h3>꼭 알아 두세요</h3>' +
+    '<ul>' +
+      '<li>공부 기록은 <b>이 기기 브라우저에만</b> 저장돼요. ⚙️에서 JSON 백업·복원을 할 수 있어요.</li>' +
+      '<li>내용은 <b>미래엔 중학교 한문(2022 개정) Ⅰ~Ⅳ단원</b> 교과서를 판독해 정리한 텍스트 데이터만 썼어요. 교과서 스캔 이미지·본문 PDF는 넣지 않았어요.</li>' +
+      '<li>교과서에 畫耕夜讀처럼 인쇄된 부분은 표준형 <b>晝耕夜讀</b>으로 보여 주고 작은 안내를 붙였어요. 확실하지 않은 짜임은 “참고”로 표시했어요.</li>' +
+      '<li>필순 벡터는 MakeMeAHanzi(중국 표준 자형) 데이터라 한국어문회·교과서 획수와 1획 정도 다를 수 있어요. 다른 글자는 작은 안내로 표시해요.</li>' +
+      '<li>지하철 퀴즈는 2026-12-24 기준으로 검증한 수도권 전철 정보만 써요.</li>' +
+    '</ul>' +
+    '<button class="btn primary big close" data-act="modal:close">알겠어요</button>'
+  );
+}
+function backupJSON(){
+  return JSON.stringify({app:'yeojun-hanmun', v:2, exportedAt:new Date().toISOString(), stamp40: stampState, progress: progState, srs: srsState});
+}
+function settingsModal(){
+  openModal(
+    '<h2>⚙️ 설정 · 백업</h2>' +
+    '<h3>JSON 백업 (복사해서 보관)</h3>' +
+    '<textarea id="backupOut" readonly rows="4">' + esc(backupJSON()) + '</textarea>' +
+    '<div class="btn-row"><button class="btn primary" data-act="backup:copy">📋 복사하기</button><button class="btn ghost" data-act="backup:download">⬇️ 파일로 저장</button></div>' +
+    '<h3>JSON 복원 (붙여넣기)</h3>' +
+    '<textarea id="restoreIn" rows="4" placeholder="백업한 JSON을 여기에 붙여넣고 복원하기를 누르세요"></textarea>' +
+    '<button class="btn warm" style="width:100%;margin-top:8px" data-act="restore:apply">복원하기</button>' +
+    '<h3>처음부터</h3>' +
+    '<button class="btn ghost danger" style="width:100%" data-act="reset:all">전체 초기화 (도장·연습 기록·복습함 모두 지움)</button>' +
+    '<p class="modal-note">이 기기(브라우저) 저장 키: yeojun_hanmun_stamp40_v1 · yeojun_hanmun_progress_v1 · yeojun_hanmun_srs_v2<br>여준이 한문 1호선 v2 (듀오링고 게임 + 필순 애니메이션/따라쓰기 · 2026-12-25)</p>' +
+    '<button class="btn primary big close" data-act="modal:close">닫기</button>'
+  );
+}
+function copyBackup(){
+  var el = $('backupOut'); if(!el) return;
+  var txt = el.value;
+  var done = function(){ toast('백업 JSON을 복사했어요 📋'); };
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(txt).then(done, function(){ fallbackCopy(el); done(); });
+    } else { fallbackCopy(el); done(); }
+  }catch(e){ fallbackCopy(el); done(); }
+}
+function fallbackCopy(el){ try{ el.focus(); el.select(); document.execCommand('copy'); }catch(e){} }
+function downloadBackup(){
+  try{
+    var blob = new Blob([backupJSON()], {type:'application/json'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'yeojun-hanmun-backup-' + todayStr() + '.json';
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ try{ URL.revokeObjectURL(a.href); a.remove(); }catch(e){} }, 500);
+    toast('백업 파일을 저장했어요 ⬇️');
+  }catch(e){ toast('파일 저장이 안 돼요. 복사하기를 눌러 주세요'); }
+}
+function applyRestore(){
+  var el = $('restoreIn'); if(!el) return;
+  var raw = (el.value || '').trim();
+  if(!raw){ toast('먼저 백업 JSON을 붙여넣어 주세요'); return; }
+  var obj;
+  try{ obj = JSON.parse(raw); }catch(e){ toast('JSON이 올바르지 않아요. 다시 확인해 주세요'); return; }
+  var st = obj.stamp40 || obj.stamp || (obj.stamps ? obj : null);
+  var pg = obj.progress || null;
+  if(!st || typeof st.stamps !== 'object'){ toast('백업 파일에서 도장 정보를 찾지 못했어요'); return; }
+  var ok = true;
+  try{ ok = window.confirm('이 기기의 도장·연습 기록·복습함을 백업 내용으로 바꿀까요?'); }catch(e){ ok = true; }
+  if(!ok) return;
+  stampState = {v:1, stamps: st.stamps || {}};
+  saveStamp();
+  if(pg && typeof pg === 'object'){ progState = {v:1, perf: pg.perf || {journal:0, formation:0}, lastDayDone: pg.lastDayDone || null, xp: (typeof pg.xp === 'number' ? pg.xp : 0)}; saveProg(); }
+  if(obj.srs && obj.srs.chars && typeof obj.srs.chars === 'object'){ srsState = {v:2, chars: obj.srs.chars, updated: new Date().toISOString()}; saveSrs(); }
+  closeModal();
+  if(curView === 'home') renderHome();
+  if(curView === 'stamp') renderStamp();
+  if(curView === 'map') renderMap();
+  if(curView === 'dict') renderDict();
+  toast('백업을 복원했어요 ✅');
+}
+function resetAll(){
+  var ok = true;
+  try{ ok = window.confirm('도장과 연습 기록, 복습함을 모두 지울까요? 되돌릴 수 없어요.'); }catch(e){ ok = true; }
+  if(!ok) return;
+  stampState = {v:1, stamps:{}};
+  progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0};
+  srsState = {v:2, chars:{}, updated:null};
+  saveStamp(); saveProg(); saveSrs();
+  closeModal();
+  if(curView === 'home') renderHome(); else if(curView === 'stamp') renderStamp(); else if(curView === 'map') renderMap(); else if(curView === 'dict') renderDict();
+  toast('모두 초기화했어요');
+}
+function resetStamps(){
+  var ok = true;
+  try{ ok = window.confirm('40일 도장을 모두 지울까요? 연습 기록과 복습함은 그대로 남아요.'); }catch(e){ ok = true; }
+  if(!ok) return;
+  stampState = {v:1, stamps:{}}; saveStamp();
+  progState.lastDayDone = null; saveProg();
+  renderStamp();
+  toast('40일 도장을 모두 지웠어요');
+}
+
+/* ---------- actions ---------- */
+document.addEventListener('click', function(e){
+  var bg = e.target;
+  if(bg && bg.id === 'modalBg'){ closeModal(); return; }
+  var t = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
+  if(!t) return;
+  var act = t.getAttribute('data-act');
+  if(act !== 'say' && act !== 'sheet:say' && act !== 'perf:sayhl'){ try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(err){} clearReading(); }
+  switch(act){
+    case 'nav:home': goHome(); break;
+    case 'nav:stamp': go('stamp'); break;
+    case 'nav:map': go('map'); break;
+    case 'nav:perf': go('perf'); break;
+    case 'nav:dict': go('dict'); break;
+    case 'nav:back': goBack(); break;
+    case 'nav:guide': guideModal(); break;
+    case 'nav:settings': settingsModal(); break;
+    case 'home:start': startDay(parseInt(t.getAttribute('data-day'), 10)); break;
+    case 'home:review': startReviewSession(); break;
+    case 'dict:open': openStrokeSheet(t.getAttribute('data-char'), 'anim', {list:DICT_LIST}); break;
+    case 'map:toggle': { var sid = parseInt(t.getAttribute('data-st'), 10); mapOpen[sid] = !mapOpen[sid]; renderMap(); break; }
+    case 'map:day': startDay(parseInt(t.getAttribute('data-day'), 10)); break;
+    case 'map:subq': startSubq(); break;
+    case 's:exit': sessionExit(); break;
+    case 's:next': onSessionNext(); break;
+    case 's:stroke': { if(sess && sess.cur){ var ch = sess.cur.step.char || ''; if(ch) openStrokeSheet(ch, t.getAttribute('data-mode') || 'anim', {list:DICT_LIST}); else toast('이 카드에서는 한자를 고를 수 없어요'); } break; }
+    case 's:strokechar': { var cch = t.getAttribute('data-char'); if(cch) openStrokeSheet(cch, t.getAttribute('data-mode') || 'anim', {list:DICT_LIST}); break; }
+    case 'say': {
+      var part = t.getAttribute('data-part') || 'main';
+      var rate = parseFloat(t.getAttribute('data-rate') || '1');
+      if(SAY && SAY[part]){ var el = $(part === 'sub' ? 'speakSub' : 'speakMain'); speak(SAY[part], rate, el); }
+      break;
+    }
+    case 'reveal': onReveal(); break;
+    case 'choice': onChoice(parseInt(t.getAttribute('data-i'), 10)); break;
+    case 'block:tile': onBlockTile(parseInt(t.getAttribute('data-i'), 10)); break;
+    case 'block:hint': onBlockHint(); break;
+    case 'match:tap': onMatchTap(t.getAttribute('data-side'), parseInt(t.getAttribute('data-i'), 10)); break;
+    case 'trace:hint': onTraceHint(); break;
+    case 'trace:skip': onTraceSkip(); break;
+    case 'sheet:close': closeSheet(); break;
+    case 'sheet:mode': switchSheetMode(t.getAttribute('data-mode')); break;
+    case 'sheet:speed': { if(sheetS){ var sp = t.getAttribute('data-speed'); if(sheetS.speed !== sp){ sheetS.speed = sp; sheetS.msg = ''; sheetS.msgCls = ''; renderSheet(); } } break; }
+    case 'sheet:replay': { if(sheetS){ if(sheetS.mode === 'anim') startSheetAnim(); else startSheetTrace(); } break; }
+    case 'sheet:hint': sheetHint(); break;
+    case 'sheet:skip': sheetSkip(); break;
+    case 'sheet:prev': sheetNav(-1); break;
+    case 'sheet:next': sheetNav(1); break;
+    case 'sheet:say': { if(sheetS){ var hh = CHAR_INDEX[sheetS.char]; if(hh) speak(hh.hun + ' ' + hh.eum + '. ' + (hh.note || '') + (hh.words && hh.words.length ? '. ' + hh.words.join(', ') : ''), parseFloat(t.getAttribute('data-rate') || '1'), $('sheetMsg')); } break; }
+    case 'restq:choice': onRestChoice(parseInt(t.getAttribute('data-i'), 10)); break;
+    case 'finish:home': goHome(); break;
+    case 'finish:review': { stopSession(); navStack = ['home']; startReviewSession(); break; }
+    case 'finish:stamp': { stopSession(); navStack = ['home']; setView('stamp', {noPush:true}); break; }
+    case 'finish:map': { stopSession(); navStack = ['home']; setView('map', {noPush:true}); break; }
+    case 'finish:dict': { stopSession(); navStack = ['home']; setView('dict', {noPush:true}); break; }
+    case 'stamp:toggle': onStampToggle(parseInt(t.getAttribute('data-day'), 10)); break;
+    case 'stamp:reset': resetStamps(); break;
+    case 'perf:journal': startJournal(); break;
+    case 'perf:formation': startFormation(); break;
+    case 'perf:choice': onPerfChoice(parseInt(t.getAttribute('data-i'), 10)); break;
+    case 'perf:next': onPerfNext(); break;
+    case 'perf:back': perfBack(); break;
+    case 'perf:menu': perfS = null; renderPerfMenu(); break;
+    case 'perf:again': { var mode = perfS && perfS.mode; if(mode === 'formation') startFormation(); else startJournal(); break; }
+    case 'perf:sayhl': {
+      if(perfS && perfS.stage === 'summary'){ var cc = perfS.chars[perfS.ci]; speak(cc.char + '. ' + cc.hun + ' ' + cc.eum + '. ' + cc.principle + '. ' + cc.note, parseFloat(t.getAttribute('data-rate') || '1'), $('speakMain')); }
+      break;
+    }
+    case 'subq:choice': onSubqChoice(parseInt(t.getAttribute('data-i'), 10)); break;
+    case 'subq:next': onSubqNext(); break;
+    case 'subq:again': startSubq(); break;
+    case 'modal:close': closeModal(); break;
+    case 'backup:copy': copyBackup(); break;
+    case 'backup:download': downloadBackup(); break;
+    case 'restore:apply': applyRestore(); break;
+    case 'reset:all': resetAll(); break;
+  }
+});
+document.addEventListener('keydown', function(e){ if(e.key === 'Escape'){ if($('modalBg') && !$('modalBg').classList.contains('hidden')) closeModal(); if(sheetS) closeSheet(); } });
+
+/* ---------- init ---------- */
+renderHome();
+if('speechSynthesis' in window){ try{ window.speechSynthesis.getVoices(); }catch(e){} }
+if('serviceWorker' in navigator && /^https?:/.test(location.protocol) && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost' && !/githack/.test(location.hostname)){
+  window.addEventListener('load', function(){
+    try{ navigator.serviceWorker.register('./sw.js').catch(function(){}); }catch(e){}
+  });
+}
+
+/* ---------- test hooks ---------- */
+window.__hanmunTest = {
+  getState: function(){
+    return {
+      curView: curView,
+      sess: sess ? {mode: sess.mode, day: sess.day, idx: sess.idx, queueLen: sess.queue.length, finished: sess.finished, xp: sess.xp, combo: sess.combo, bestCombo: sess.bestCombo, firstTry: sess.firstTry, queue: sess.queue.map(function(s){ return s.type + (s.retry ? '*r' + (s.retryCount || 0) : '') + ':' + s.uid; })} : null,
+      srs: Object.keys(srsState.chars), stamps: stampState.stamps, prog: progState, sheetOpen: !!sheetS
+    };
+  },
+  debugStep: function(){
+    if(!sess || !sess.cur) return null;
+    var step = sess.cur.step; var st = step.st || {};
+    var out = {type: step.type, uid: step.uid, retry: !!step.retry, retryCount: step.retryCount || 0, solved: !!st.solved, revealed: !!st.revealed, done: !!st.done, skipped: !!st.skipped, wrongCount: st.wrongCount || 0, retryScheduled: !!st._retryScheduled};
+    if(step.type === 'hanjaQuiz' || step.type === 'textbookQuiz'){ var info = getQuizInfo(step); out.answer = info.answer; out.options = info.options; }
+    if(step.type === 'block'){ var v = blockVocab(step); out.word = v.word; out.pool = st.pool ? st.pool.map(function(t){ return t.ch; }) : null; out.placed = st.placed || []; out.hintTile = st.hintTile; }
+    if(step.type === 'trace'){ out.char = step.char; out.n = st.n; out.strokes = st.strokes || 0; out.msg = st.msg || ''; }
+    if(step.type === 'match'){ out.pairs = step.pairs; out.matched = st.matched ? Object.keys(st.matched) : []; }
+    if(step.type === 'meet' || step.type === 'hanjaQuiz' || step.type === 'trace') out.char = out.char || step.char;
+    return out;
+  },
+  startDay: startDay,
+  startReviewSession: startReviewSession,
+  openStrokeSheet: openStrokeSheet,
+  closeSheet: closeSheet,
+  switchSheetMode: switchSheetMode,
+  getSheet: function(){ return sheetS ? {char:sheetS.char, mode:sheetS.mode, n:sheetS.n, done:sheetS.done, skipped:sheetS.skipped, strokes:sheetS.strokes, speed:sheetS.speed, idx:sheetS.idx, hasWriter: !!sheetS.writer, msg:sheetS.msg, writerPos: sheetS.writer ? currentStrokeIndex(sheetS.writer) : -1} : null; },
+  getSheetWriter: function(){ return sheetS ? sheetS.writer : null; },
+  getWriter: function(){ return sess && sess.cur ? sess.cur.writer : null; },
+  dictCount: function(){ return DICT_LIST.length; },
+  dictByStation: function(){ return DICT_BY_STATION; },
+  strokeDataCount: function(){ var n = 0; DICT_LIST.forEach(function(c){ if(HZ[c]) n++; }); return n; },
+  missingStroke: function(){ return DICT_LIST.filter(function(c){ return !HZ[c]; }); },
+  srsCount: srsCount,
+  goHome: goHome,
+  goDict: function(){ go('dict'); },
+  addSrsTest: function(c){ addSrsChar(c); },
+  resetAllTest: function(){ stampState = {v:1, stamps:{}}; progState = {v:1, perf:{journal:0, formation:0}, lastDayDone:null, xp:0}; srsState = {v:2, chars:{}, updated:null}; saveStamp(); saveProg(); saveSrs(); },
+  traceHintText: traceHintText,
+  HZ: HZ,
+  CHAR_INDEX: CHAR_INDEX
+};
+})();

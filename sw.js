@@ -1,7 +1,11 @@
-// 여준이 한문 1호선 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
-// v1: 문서(index.html)는 network-first(새 버전을 빨리 받기), 데이터·아이콘은 cache-first
-const CACHE = 'yeojun-hanmun-v1';
-const SHELL = ['./', './index.html', './hanmun_data.js', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
+// 여준이 한문 1호선 v2 — 오프라인 캐시용 서비스 워커 (GitHub Pages 같은 https 에서만 동작)
+// v2: 문서(index.html)는 network-first(새 버전을 빨리 받기), 앱 파일·데이터·아이콘은 cache-first
+const CACHE = 'yeojun-hanmun-v2';
+const SHELL = [
+  './', './index.html', './app.css', './app.js',
+  './hanzi-writer.min.js', './hanzi_data.js', './hanmun_data.js',
+  './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -35,7 +39,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 데이터·아이콘: 캐시 우선
+  // 앱 파일·데이터·아이콘: 캐시 우선
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
