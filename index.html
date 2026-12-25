@@ -1388,7 +1388,7 @@ function findVocab(l, w){
 
 /* ---------- init ---------- */
 renderHome();
-if('serviceWorker' in navigator && /^https?:/.test(location.protocol) && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost'){
+if('serviceWorker' in navigator && /^https?:/.test(location.protocol) && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost' && !/githack/.test(location.hostname)){
   window.addEventListener('load', function(){
     try{ navigator.serviceWorker.register('./sw.js').catch(function(){}); }catch(e){}
   });
