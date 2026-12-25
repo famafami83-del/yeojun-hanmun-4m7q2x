@@ -108,10 +108,13 @@ header.top{position:sticky; top:0; z-index:20; background:linear-gradient(180deg
 .play-list{background:#F7F9FE; border-radius:16px; padding:10px 14px 10px 30px; margin-top:10px; font-size:16px; line-height:1.55; text-align:left}
 .play-list li{margin:3px 0}
 
-/* 음성 읽는 동안 노란 강조 */
+/* 음성 읽는 동안 노란 강조 (v2.1: 어절별 추적 + 기존 통째 강조는 비토큰 카드용 폴백) */
 .reading{background:#FFE79A !important; box-shadow:0 0 0 5px #FFE79A; border-radius:14px}
 .story-box.reading, .example-box.reading{box-shadow:inset 0 0 0 3px #F2C14E}
 .hanja-big.reading{box-shadow:0 0 0 5px #FFE79A}
+.word-tok{padding:0 3px; margin:0 -3px; border-radius:6px; transition:background .14s ease, color .14s ease}
+.word-tok.now{background:#FFE066; color:#1b2230; border-radius:6px; padding:0 3px}
+.read-cheer{margin-top:10px; text-align:center; font-size:14px; font-weight:800; color:#0E7A54; background:#E3F7EE; border-radius:999px; padding:7px 10px}
 
 .sound-row{display:flex; gap:8px; margin-top:14px; flex-wrap:wrap}
 .sound-btn{flex:1; min-width:120px; border:none; border-radius:18px; padding:14px 10px; font-size:18px; font-weight:800; color:#fff; background:var(--primary); box-shadow:0 6px 0 #2E58BC; min-height:58px}
@@ -146,7 +149,9 @@ body.in-session .gbar{display:flex}
 .gbtn{flex:1; border:none; border-radius:18px; min-height:58px; font-size:19px; font-weight:800; padding:0 14px; line-height:1.2}
 .gbtn.primary{color:#fff; background:linear-gradient(135deg,#3D6FE0,#2E58BC); box-shadow:0 6px 0 #24479B}
 .gbtn.primary:active{transform:translateY(3px); box-shadow:none}
-.gbtn.primary:disabled{background:#E4E9F3; color:#8391AA; box-shadow:0 6px 0 #CBD4E4}
+.gbtn.primary:disabled{background:#E4E9F3; color:#8391AA; box-shadow:0 6px 0 #CBD4E4; font-size:16px}
+.gbtn.primary.open{background:linear-gradient(135deg,#2BB673,#19A974); box-shadow:0 6px 0 #0E7A54; animation:gatePop .32s ease}
+@keyframes gatePop{0%{transform:scale(.96)} 60%{transform:scale(1.03)} 100%{transform:scale(1)}}
 .gbtn.warm{color:#fff; background:linear-gradient(135deg,#F59A3E,#E87A1E); box-shadow:0 6px 0 #C46412}
 .gbtn.soft{flex:none; background:#fff; color:var(--navy); box-shadow:inset 0 0 0 2px #D9E0EF; font-size:15px; padding:0 14px; box-shadow:inset 0 0 0 2px #D9E0EF}
 .gbtn-hint{flex:none; font-size:12px; color:var(--ink-soft); font-weight:700; text-align:center; max-width:104px; line-height:1.3}

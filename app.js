@@ -174,9 +174,26 @@ function toast(msg){
   clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove('show'); setTimeout(function(){ if(!t.classList.contains('show')) t.textContent = ''; }, 240); }, 2200);
 }
 
-/* ---------- speech (TTS ko-KR, 1.0x / 0.7x) ---------- */
+/* ---------- speech (TTS ko-KR, 0.82x / 0.62x + 어절별 노란 추적) ---------- */
+var RATE_MAIN = 0.82;   // 듣기(기본) — 1.0 → 0.82 (혜경님: 읽는 속도가 너무 빨라)
+var RATE_SLOW = 0.62;   // 천천히 — 0.7 → 0.62
+var SPEECH_MS_PER_CHAR = 195; // rate 1.0 기준 글자당 추정 시간(ms). 느린 rate일수록 비례해 길어짐
 var readingEls = [];
-function clearReading(){ readingEls.forEach(function(el){ if(el) el.classList.remove('reading'); }); readingEls = []; }
+var speechSeq = 0;
+var activeSpeech = null;
+function clearReading(){
+  readingEls.forEach(function(el){ if(el) el.classList.remove('reading'); });
+  readingEls = [];
+  if(activeSpeech && activeSpeech.track){ activeSpeech.track.stop(); }
+  activeSpeech = null;
+  var nows = document.querySelectorAll('.word-tok.now');
+  for(var i=0;i<nows.length;i++) nows[i].classList.remove('now');
+}
+function stopSpeaking(){
+  speechSeq++;
+  try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
+  clearReading();
+}
 function getKoVoice(){
   try{
     var vs = window.speechSynthesis.getVoices() || [];
@@ -185,20 +202,175 @@ function getKoVoice(){
   }catch(e){}
   return null;
 }
-function speak(text, rate, el){
-  if(!text) return;
-  if(!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance){ toast('이 기기에서는 소리가 지원되지 않아요'); return; }
+// 문장을 어절(.word-tok) 단위로 감싼다. part: 'main' | 'sub' | 'sub main'(공백 구분)
+function tokHtml(text, part){
+  var s = String(text == null ? '' : text);
+  var pieces = s.split(/(\s+)/);
+  var out = '';
+  for(var i=0;i<pieces.length;i++){
+    var p = pieces[i]; if(!p) continue;
+    if(/^\s+$/.test(p)){ out += p; continue; }
+    if(/[0-9A-Za-z\uac00-\ud7a3\u4e00-\u9fff]/.test(p)){
+      out += '<span class="word-tok" data-say="' + (part || 'main') + '">' + esc(p) + '</span>';
+    } else {
+      out += esc(p); // '=', '/' 처럼 기호만 있는 어절은 강조하지 않고 그대로 둔다
+    }
+  }
+  return out;
+}
+function joinSpeech(parts){
+  var out = '';
+  for(var i=0;i<parts.length;i++){
+    var p = parts[i]; if(p == null) continue;
+    p = String(p).trim(); if(!p) continue;
+    if(!out){ out = p; continue; }
+    out += (/[.!?]$/.test(out) ? ' ' : '. ') + p;
+  }
+  return out;
+}
+// 현재 화면(세션 카드)에서 part 에 해당하는 어절 span을 화면 순서대로 모은다
+function collectSayTokens(part){
+  if(curView !== 'session') return [];
+  var root = $('viewSession'); if(!root) return [];
+  var all = root.querySelectorAll('.word-tok');
+  var out = [];
+  for(var i=0;i<all.length;i++){
+    var v = all[i].getAttribute('data-say') || '';
+    if((' ' + v + ' ').indexOf(' ' + part + ' ') >= 0) out.push(all[i]);
+  }
+  return out;
+}
+function mapTokenOffsets(text, toks){
+  var cursor = 0, out = [];
+  for(var i=0;i<toks.length;i++){
+    var t = toks[i].textContent || '';
+    if(!t) continue;
+    var idx = text.indexOf(t, cursor);
+    if(idx < 0) idx = text.indexOf(t);
+    if(idx < 0) continue;
+    out.push({el:toks[i], s:idx, e:idx + t.length});
+    cursor = idx + t.length;
+  }
+  return out;
+}
+// 어절 추적기: onboundary가 오면 그걸 우선 사용(타이머 정지), 안 오면(iOS Safari 등)
+// 문장 길이 ÷ rate 로 계산한 폴백 타이머가 어절을 하나씩 넘긴다. 끝나면 onTimerDone('timer').
+function createSpeechTrack(text, tokens, rate, onTimerDone){
+  var mapped = mapTokenOffsets(text, tokens || []);
+  var totalChars = Math.max(1, String(text).length);
+  var msPerChar = SPEECH_MS_PER_CHAR / Math.max(0.3, rate || RATE_MAIN);
+  var totalMs = Math.round(totalChars * msPerChar) + 280;
+  var idx = -1, boundarySeen = false, stopped = false;
+  var timerId = null, safetyId = null, startedAt = 0;
+  function paint(i){
+    if(stopped || i === idx) return;
+    if(idx >= 0 && mapped[idx]) mapped[idx].el.classList.remove('now');
+    idx = i;
+    if(idx >= 0 && mapped[idx]) mapped[idx].el.classList.add('now');
+  }
+  function clearHighlight(){
+    if(idx >= 0 && mapped[idx]) mapped[idx].el.classList.remove('now');
+    idx = -1;
+  }
+  function clearTimers(){
+    if(timerId){ clearInterval(timerId); timerId = null; }
+    if(safetyId){ clearTimeout(safetyId); safetyId = null; }
+  }
+  function stop(){ if(stopped) return; stopped = true; clearTimers(); clearHighlight(); }
+  function timerDone(){
+    if(stopped) return;
+    stopped = true; clearTimers(); clearHighlight();
+    if(onTimerDone) onTimerDone('timer');
+  }
+  function tick(){
+    if(stopped || boundarySeen) return;
+    var elapsed = Date.now() - startedAt;
+    var pos = Math.min(totalChars - 1, Math.floor(elapsed / msPerChar));
+    var k = -1;
+    for(var j=0;j<mapped.length;j++){ if(mapped[j].s <= pos) k = j; else break; }
+    if(k >= 0) paint(k);
+    if(elapsed >= totalMs) timerDone();
+  }
+  return {
+    totalMs: totalMs,
+    mappedCount: mapped.length,
+    boundarySeen: function(){ return boundarySeen; },
+    currentText: function(){ return idx >= 0 && mapped[idx] ? mapped[idx].el.textContent : null; },
+    start: function(){
+      if(stopped) return;
+      if(!mapped.length){ safetyId = setTimeout(timerDone, totalMs); return; }
+      startedAt = Date.now();
+      paint(0);
+      timerId = setInterval(tick, 70);
+      safetyId = setTimeout(function(){
+        // 경계 이벤트가 한 번이라도 왔어도 end가 안 오면 갇히지 않게 마무리
+        if(!stopped) timerDone();
+      }, Math.round(totalMs * 1.8) + 4000);
+    },
+    onBoundary: function(ev){
+      if(stopped) return;
+      var ci = ev && typeof ev.charIndex === 'number' ? ev.charIndex : -1;
+      if(ci < 0) return;
+      boundarySeen = true;
+      if(timerId){ clearInterval(timerId); timerId = null; } // 이벤트가 오면 타이머는 끈다
+      var k = -1;
+      for(var j=0;j<mapped.length;j++){ if(ci < mapped[j].e){ k = j; break; } }
+      if(k < 0 && mapped.length) k = mapped.length - 1;
+      if(k >= 0) paint(k);
+    },
+    stop: stop
+  };
+}
+function speak(text, rate, el, opts){
+  opts = opts || {};
+  if(!text) return null;
+  if(!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance){ toast('이 기기에서는 소리가 지원되지 않아요'); return null; }
   try{
     window.speechSynthesis.cancel();
     clearReading();
+    var mySeq = ++speechSeq;
     var u = new SpeechSynthesisUtterance(text);
     u.lang = 'ko-KR';
     var v = getKoVoice(); if(v) u.voice = v;
-    u.rate = rate || 1; u.pitch = 1;
-    if(el){ el.classList.add('reading'); readingEls.push(el); }
-    u.onend = clearReading; u.onerror = clearReading;
+    u.rate = rate || RATE_MAIN; u.pitch = 1;
+    var done = false;
+    var track = (opts.tokens && opts.tokens.length) ? createSpeechTrack(text, opts.tokens, u.rate, function(kind){ finish(kind); }) : null;
+    function finish(kind){
+      if(done) return; done = true;
+      if(mySeq !== speechSeq){ if(track) track.stop(); return; } // 다른 재생으로 바뀐 뒤 늦게 온 이벤트
+      if(track) track.stop();
+      clearReading();
+      if(opts.onDone) opts.onDone(kind);
+    }
+    if(track){ u.onboundary = function(ev){ if(!done && mySeq === speechSeq) track.onBoundary(ev); }; }
+    else if(el){ el.classList.add('reading'); readingEls.push(el); }
+    u.onend = function(){ finish('end'); };
+    u.onerror = function(ev){
+      var err = ev && ev.error;
+      if(err === 'interrupted' || err === 'canceled'){ finish('cancel'); return; }
+      // 음성 없음/차단 등: 어절 추적이 있으면 폴백 타이머가 끝까지 간 뒤 완료 처리
+      if(!track) finish('error');
+    };
+    activeSpeech = {track: track, utterance: u, seq: mySeq, text: text, rate: u.rate};
+    if(track) track.start();
     window.speechSynthesis.speak(u);
-  }catch(e){ clearReading(); }
+    return track;
+  }catch(e){ clearReading(); if(opts.onDone) opts.onDone('exception'); return null; }
+}
+// 듣기 버튼(part: main | sub) 하나의 공통 처리 — 화면 클릭과 테스트 훅이 같은 길을 쓴다
+function sayPart(part, rate){
+  part = part || 'main';
+  rate = rate || RATE_MAIN;
+  if(!SAY || !SAY[part]) return null;
+  var toks = collectSayTokens(part);
+  var el = $(part === 'sub' ? 'speakSub' : 'speakMain');
+  var gateStep = (part === 'main' && sess && sess.cur && isReadGateStep(sess.cur.step)) ? sess.cur.step : null;
+  return speak(SAY[part], rate, toks.length ? null : el, {
+    tokens: toks,
+    onDone: function(kind){
+      if(gateStep && (kind === 'end' || kind === 'timer')) markListened(gateStep);
+    }
+  });
 }
 
 /* ---------- SFX (성공 소리만! 오답 효과음 없음) ---------- */
@@ -406,7 +578,7 @@ function renderSheet(){
     (diff ? '<div class="stroke-diff-note">' + esc(diff) + '</div>' : '') +
     (h.note ? '<div class="note-box"><b>뜻·이야기</b>' + esc(h.note) + '</div>' : '') +
     (h.words && h.words.length ? '<div class="words-line"><b>쓰이는 곳</b>' + h.words.map(esc).join(' · ') + '</div>' : '') +
-    '<div class="sound-row compact"><button class="sound-btn" data-act="sheet:say" data-rate="1">🔊 듣기</button><button class="sound-btn slow" data-act="sheet:say" data-rate="0.7">🐢 천천히</button></div>' +
+    '<div class="sound-row compact"><button class="sound-btn" data-act="sheet:say" data-rate="' + RATE_MAIN + '">🔊 듣기</button><button class="sound-btn slow" data-act="sheet:say" data-rate="' + RATE_SLOW + '">🐢 천천히</button></div>' +
     '<div class="sheet-nav">' +
       '<button class="nav-btn" data-act="sheet:prev"' + (s.idx <= 0 ? ' disabled' : '') + '>◀ 이전 글자</button>' +
       '<button class="nav-btn" data-act="sheet:next"' + (s.idx >= s.list.length - 1 ? ' disabled' : '') + '>다음 글자 ▶</button>' +
@@ -495,7 +667,7 @@ function sheetTraceDone(skipped){
   setSheetMsg('반짝! 다 썼어요! ‘' + s.char + '’ 완성! 👏', 'ok');
   showSparkles('sheetSparkles'); sfxDone();
   var h = CHAR_INDEX[s.char];
-  if(h) sheetAddTimer(function(){ speak(h.hun + ' ' + h.eum, 1, null); }, 250);
+  if(h) sheetAddTimer(function(){ speak(h.hun + ' ' + h.eum, RATE_MAIN, null); }, 250);
 }
 function switchSheetMode(mode){
   if(!sheetS) return;
@@ -917,16 +1089,16 @@ function cardLabel(step, st){
 function soundRow(hasSub, subLabel, part){
   part = part || 'main';
   return '<div class="sound-row">' +
-    '<button class="sound-btn" data-act="say" data-rate="1" data-part="' + part + '">🔊 듣기</button>' +
-    '<button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="' + part + '">🐢 천천히</button>' +
-    (hasSub ? '<button class="sound-btn small" data-act="say" data-rate="1" data-part="sub">🔊 ' + esc(subLabel || '예문 듣기') + '</button>' : '') +
+    '<button class="sound-btn" data-act="say" data-rate="' + RATE_MAIN + '" data-part="' + part + '">🔊 듣기</button>' +
+    '<button class="sound-btn slow" data-act="say" data-rate="' + RATE_SLOW + '" data-part="' + part + '">🐢 천천히</button>' +
+    (hasSub ? '<button class="sound-btn small" data-act="say" data-rate="' + RATE_MAIN + '" data-part="sub">🔊 ' + esc(subLabel || '예문 듣기') + '</button>' : '') +
     '</div>';
 }
 function soundRowMini(part){
   part = part || 'main';
   return '<div class="sound-row compact">' +
-    '<button class="sound-btn" data-act="say" data-rate="1" data-part="' + part + '">🔊 듣기</button>' +
-    '<button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="' + part + '">🐢 천천히</button>' +
+    '<button class="sound-btn" data-act="say" data-rate="' + RATE_MAIN + '" data-part="' + part + '">🔊 듣기</button>' +
+    '<button class="sound-btn slow" data-act="say" data-rate="' + RATE_SLOW + '" data-part="' + part + '">🐢 천천히</button>' +
     '</div>';
 }
 function prSourceText(psrc){
@@ -976,13 +1148,15 @@ function htmlStep(step){
 
 function htmlConcept(step){
   var c = DATA.lessons[step.l].concepts[step.i];
-  SAY = {main: c.title + '. ' + c.explain + (c.example ? '. 예시. ' + c.example : ''), sub: c.example || ''};
+  var st = ensureSt(step);
+  SAY = {main: joinSpeech([c.title, c.explain, c.example ? '예시. ' + c.example : '']), sub: c.example || ''};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
-    '<h2 class="card-title">' + esc(c.title) + '</h2>' +
-    '<p class="concept-explain" id="speakMain">' + esc(c.explain) + '</p>' +
-    (c.example ? '<div class="example-box"><div class="ex-tag">보기</div><div class="ex-ko" id="speakSub">' + esc(c.example) + '</div></div>' : '') +
+    '<h2 class="card-title">' + tokHtml(c.title, 'main') + '</h2>' +
+    '<p class="concept-explain" id="speakMain">' + tokHtml(c.explain, 'main') + '</p>' +
+    (c.example ? '<div class="example-box"><div class="ex-tag">보기</div><div class="ex-ko" id="speakSub">' + tokHtml(c.example, 'sub main') + '</div></div>' : '') +
     soundRow(!!c.example, '예시 듣기') +
+    readCheer(st) +
     '</div>';
 }
 
@@ -990,20 +1164,20 @@ function htmlMeet(step){
   var l = DATA.lessons[step.l];
   var h = findHanja(l, step.char);
   var idx = CHAR_INDEX[step.char];
-  SAY = {main: h.hun + ' ' + h.eum + '. ' + (h.note || ''), sub: ''};
+  SAY = {main: joinSpeech([h.hun + ' ' + h.eum, h.note || '']), sub: ''};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     '<div class="meet-row">' +
       '<div class="meet-char" id="meetMiniWrap"><div class="writer-box" id="meetMini"></div></div>' +
       '<div class="meet-info">' +
-        '<div class="hanja-name"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
+        '<div class="hanja-name"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + tokHtml(h.hun, 'main') + '</span><span class="hn-eum">' + tokHtml(h.eum, 'main') + '</span></div>' +
         '<div class="chips"><span class="chip-tag">' + h.strokes + '획</span>' +
           (h.principle ? '<span class="chip-tag pr">' + (/^교과서/.test(h.psrc || '') ? '' : '참고 · ') + esc(h.principle) + '</span>' : '') +
         '</div>' +
         '<div class="mini-label" style="text-align:left;margin-top:6px">필순이 저절로 그려져요</div>' +
       '</div>' +
     '</div>' +
-    (h.note ? '<div class="note-box" id="speakMain">' + esc(h.note) + '</div>' : '') +
+    (h.note ? '<div class="note-box" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     '<div class="meet-btns">' +
       '<button class="stroke-btn blue" data-act="s:stroke" data-mode="anim">▶ 필순 보기</button>' +
       '<button class="stroke-btn green" data-act="s:stroke" data-mode="trace">✍️ 따라 쓰기</button>' +
@@ -1100,13 +1274,13 @@ function htmlQuiz(step){
   if(solved){
     if(revealed){
       fb = '<div class="feedback retry"><div class="fb-main">괜찮아요, 이제 알았지요?</div>' +
-        '<div class="fb-explain">' + esc(info.explain) + (step.type === 'hanjaQuiz' && (step.retryCount || 0) < 2 ? ' · 이 문제는 조금 뒤에 다시 만나요 🔁' : '') + '</div>' +
-        (step.type === 'textbookQuiz' ? '<div class="sound-row compact"><button class="sound-btn" data-act="say" data-rate="1" data-part="sub">🔊 해설 듣기</button><button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="sub">🐢 천천히</button></div>' : '') +
+        '<div class="fb-explain"' + (step.type === 'textbookQuiz' ? ' id="speakSub"' : '') + '>' + (step.type === 'textbookQuiz' ? tokHtml(info.explain, 'sub') : esc(info.explain)) + (step.type === 'hanjaQuiz' && (step.retryCount || 0) < 2 ? ' · 이 문제는 조금 뒤에 다시 만나요 🔁' : '') + '</div>' +
+        (step.type === 'textbookQuiz' ? '<div class="sound-row compact"><button class="sound-btn" data-act="say" data-rate="0.82" data-part="sub">🔊 해설 듣기</button><button class="sound-btn slow" data-act="say" data-rate="0.62" data-part="sub">🐢 천천히</button></div>' : '') +
         '</div>';
     } else {
       fb = '<div class="feedback ok"><div class="fb-main">정답이에요! 👏' + (st.xpAwarded ? '<span class="fb-xp">+' + st.xpAwarded + ' XP</span>' : '') + '</div>' +
-        '<div class="fb-explain"' + (step.type === 'textbookQuiz' ? ' id="speakSub"' : '') + '>' + esc(info.explain) + '</div>' +
-        (step.type === 'textbookQuiz' ? '<div class="sound-row compact"><button class="sound-btn" data-act="say" data-rate="1" data-part="sub">🔊 해설 듣기</button><button class="sound-btn slow" data-act="say" data-rate="0.7" data-part="sub">🐢 천천히</button></div>' : '') +
+        '<div class="fb-explain"' + (step.type === 'textbookQuiz' ? ' id="speakSub"' : '') + '>' + (step.type === 'textbookQuiz' ? tokHtml(info.explain, 'sub') : esc(info.explain)) + '</div>' +
+        (step.type === 'textbookQuiz' ? '<div class="sound-row compact"><button class="sound-btn" data-act="say" data-rate="0.82" data-part="sub">🔊 해설 듣기</button><button class="sound-btn slow" data-act="say" data-rate="0.62" data-part="sub">🐢 천천히</button></div>' : '') +
         '</div>';
     }
   } else if(picks.length){
@@ -1195,13 +1369,13 @@ function htmlTrace(step){
   if(st.done === undefined) st.done = false;
   if(st.skipped === undefined) st.skipped = false;
   if(st.msg === undefined) st.msg = '';
-  SAY = {main: h.hun + ' ' + h.eum + '. ' + (h.note || ''), sub: ''};
+  SAY = {main: joinSpeech([h.hun + ' ' + h.eum, h.note || '']), sub: ''};
   var countTxt = st.done ? (st.skipped ? '전체 글자 보기' : '✓ ' + n + ' / ' + n + '획') : (st.strokes || 0) + ' / ' + n + '획';
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     (step.retry ? '<div class="retry-ribbon">🔁 다시 만난 문제! 이번엔 맞혀 볼까요?</div>' : '') +
-    '<div class="sheet-name" style="margin-bottom:2px"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + esc(h.hun) + '</span><span class="hn-eum">' + esc(h.eum) + '</span></div>' +
-    (h.note ? '<div class="trace-note" style="margin-top:0" id="speakMain">' + esc(h.note) + '</div>' : '') +
+    '<div class="sheet-name" style="margin-bottom:2px"' + (h.note ? '' : ' id="speakMain"') + '><span class="hn-hun">' + tokHtml(h.hun, 'main') + '</span><span class="hn-eum">' + tokHtml(h.eum, 'main') + '</span></div>' +
+    (h.note ? '<div class="trace-note" style="margin-top:0" id="speakMain">' + tokHtml(h.note, 'main') + '</div>' : '') +
     '<div style="margin-top:6px">' + soundRowMini('main') + '</div>' +
     '<div class="trace-stage' + (st.done ? ' done' : '') + '" id="traceStage"><div class="tian"></div><div class="writer-box" id="traceWriter"></div>' +
       '<div class="stroke-count" id="traceCount">' + countTxt + '</div><div class="sparkles" id="traceSparkles"></div></div>' +
@@ -1254,15 +1428,15 @@ function htmlMatch(step){
 
 function htmlIdiomMean(step){
   var l = DATA.lessons[step.l]; var v = findVocab(l, step.w);
-  SAY = {main: v.reading + '. 겉뜻. ' + v.meaning + '. 속뜻. ' + v.inner, sub: ''};
+  SAY = {main: joinSpeech([v.reading, '겉뜻. ' + v.meaning, v.inner ? '속뜻. ' + v.inner : '']), sub: ''};
   var hs = v.word.split('').filter(function(c){ return !!HZ[c]; });
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     '<div class="word-big hanja" id="speakMain" style="font-size:46px;font-weight:700;line-height:1.2;text-align:center">' + esc(v.word) + '</div>' +
-    '<div class="pron" style="font-size:22px;color:var(--primary);font-weight:800;margin:4px 0 8px;text-align:center">' + esc(v.reading) + '</div>' +
+    '<div class="pron" style="font-size:22px;color:var(--primary);font-weight:800;margin:4px 0 8px;text-align:center">' + tokHtml(v.reading, 'main') + '</div>' +
     '<div class="idiom-box">' +
-      '<div class="idiom-row"><span class="ibadge">겉뜻</span><div>' + esc(v.meaning) + '</div></div>' +
-      '<div class="idiom-row inner"><span class="ibadge">속뜻</span><div class="inner-b">' + esc(v.inner) + '</div></div>' +
+      '<div class="idiom-row"><span class="ibadge">겉뜻</span><div>' + tokHtml(v.meaning, 'main') + '</div></div>' +
+      '<div class="idiom-row inner"><span class="ibadge">속뜻</span><div class="inner-b">' + tokHtml(v.inner || '', 'main') + '</div></div>' +
     '</div>' +
     (v.printed ? '<div class="note-box"><b>교과서 표기 안내</b>교과서에는 ‘' + esc(v.printed) + '’이라는 글자로 인쇄되어 있지만, 한자 카드의 음·뜻은 ‘낮 주’이고 정답 풀이는 ‘' + esc(v.reading) + '’이에요. 표준형은 ' + esc(v.word) + '이에요.</div>' : '') +
     (hs.length ? '<div class="chip-stroke-row">' + hs.map(function(c){ return '<button class="chip-stroke" data-act="s:strokechar" data-char="' + c + '" data-mode="anim" aria-label="' + c + ' 필순 보기">' + c + '</button>'; }).join('') + '</div><div class="mini-label">글자를 누르면 필순이 열려요</div>' : '') +
@@ -1271,23 +1445,27 @@ function htmlIdiomMean(step){
 }
 function htmlIdiomStory(step){
   var l = DATA.lessons[step.l]; var v = findVocab(l, step.w);
+  var st = ensureSt(step);
   SAY = {main: v.origin, sub: v.example};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     '<h2 class="card-title">' + esc(v.word) + ' 이야기</h2>' +
-    '<div class="story-box" id="speakMain">' + esc(v.origin) + '</div>' +
-    '<div class="example-box"><div class="ex-tag">예문</div><div class="ex-ko" id="speakSub">' + esc(v.example) + '</div><div class="src">앱에서 새로 쓴 예시 문장이에요 (교과서 예문 아님)</div></div>' +
+    '<div class="story-box" id="speakMain">' + tokHtml(v.origin, 'main') + '</div>' +
+    '<div class="example-box"><div class="ex-tag">예문</div><div class="ex-ko" id="speakSub">' + tokHtml(v.example, 'sub') + '</div><div class="src">앱에서 새로 쓴 예시 문장이에요 (교과서 예문 아님)</div></div>' +
     soundRow(true, '예문 듣기') +
+    readCheer(st) +
     '</div>';
 }
 function htmlReview(step){
   var u = DATA.units[step.u]; var r = u.review.summary[step.i];
+  var st = ensureSt(step);
   SAY = {main: r, sub: ''};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
     '<h2 class="card-title">' + esc(u.review.title) + '</h2>' +
-    '<div class="story-box" id="speakMain">' + esc(r) + '</div>' +
+    '<div class="story-box" id="speakMain">' + tokHtml(r, 'main') + '</div>' +
     soundRow(false) +
+    readCheer(st) +
     '</div>';
 }
 function htmlCheck(step){
@@ -1299,19 +1477,21 @@ function htmlCheck(step){
     '<div class="q-prompt left">정답을 머릿속으로 말해 본 다음, 눌러서 확인해요.</div>' +
     (!st.revealed
       ? '<button class="btn ghost big" id="btnReveal" data-act="reveal" style="margin-top:12px">정답 보기 👀</button>'
-      : '<div class="answer-box" id="answerBox" style="margin-top:12px;background:#F3F6FF;border-radius:18px;padding:14px;text-align:left;font-size:18px;line-height:1.55"><div class="q-label" style="margin-bottom:4px">정답</div><div id="speakMain">' + esc(ck.answer) + '</div>' + soundRowMini('main') + '</div>') +
+      : '<div class="answer-box" id="answerBox" style="margin-top:12px;background:#F3F6FF;border-radius:18px;padding:14px;text-align:left;font-size:18px;line-height:1.55"><div class="q-label" style="margin-bottom:4px">정답</div><div id="speakMain">' + tokHtml(ck.answer, 'main') + '</div>' + soundRowMini('main') + '</div>') +
     '</div>';
 }
 function htmlPlay(step){
   var u = DATA.units[step.u]; var p = u.play;
-  SAY = {main: p.title + '. ' + p.summary, sub: ''};
+  var st = ensureSt(step);
+  SAY = {main: joinSpeech([p.title, p.summary]), sub: ''};
   return '<div class="panel game-panel">' +
     '<div class="q-label">' + esc(cardLabel(step)) + '</div>' +
-    '<h2 class="card-title">' + esc(p.title) + '</h2>' +
-    '<p class="concept-explain" id="speakMain">' + esc(p.summary) + '</p>' +
+    '<h2 class="card-title">' + tokHtml(p.title, 'main') + '</h2>' +
+    '<p class="concept-explain" id="speakMain">' + tokHtml(p.summary, 'main') + '</p>' +
     '<div class="play-list"><b>해 볼 것</b><ol style="margin:4px 0 0;padding-left:18px">' + p.how_to.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ol></div>' +
     (p.evaluation && p.evaluation.length ? '<div class="note-box"><b>이렇게 하면 좋아요</b><ul style="margin:4px 0 0;padding-left:18px">' + p.evaluation.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' : '') +
     soundRow(false) +
+    readCheer(st) +
     '</div>';
 }
 
@@ -1319,6 +1499,7 @@ function htmlPlay(step){
 function renderStep(keepScroll){
   if(!sess) return;
   if(sess.idx >= sess.queue.length){ finishSession(); return; }
+  stopSpeaking();
   clearCurTimers();
   destroyCurWriter();
   if(sess.cur && sess.cur.mini){ try{ sess.cur.mini.cancelQuiz(); }catch(e){} }
@@ -1407,16 +1588,36 @@ function finishTraceStep(step, skipped){
     sfxDone();
     if(!st.rewarded){ st.rewarded = true; addXP(15, true); }
     var h = findHanja(DATA.lessons[step.l], step.char);
-    curTimer(function(){ speak(h.hun + ' ' + h.eum, 1, null); }, 260);
+    curTimer(function(){ speak(h.hun + ' ' + h.eum, RATE_MAIN, null); }, 260);
   }
   updateBar();
+}
+
+/* ---------- 읽기(듣기) 게이트 — 문장을 읽어서 익히는 카드 ---------- */
+// 개념·성어 이야기·단원 정리·놀자: 듣기(1.0x→0.82x / 천천히 0.7x→0.62x)를 끝까지 들어야 '알겠어요 ▶' 활성화
+function isReadGateStep(step){
+  if(!step) return false;
+  return step.type === 'concept' || step.type === 'idiomStory' || step.type === 'review' || step.type === 'play';
+}
+function readCheer(st){
+  return '<div class="read-cheer' + (st && st.listened ? '' : ' hidden') + '" id="readCheer">잘 듣고 따라 읽었어요! 👏</div>';
+}
+function markListened(step){
+  if(!step) return;
+  var st = ensureSt(step);
+  st.listened = true;
+  if(curView === 'session' && sess && sess.cur && sess.cur.step === step){
+    var rc = $('readCheer'); if(rc) rc.classList.remove('hidden');
+    updateBar();
+  }
 }
 
 /* ---------- bottom bar ---------- */
 function canAdvance(step){
   var st = ensureSt(step);
   switch(step.type){
-    case 'concept': case 'meet': case 'idiomMean': case 'idiomStory': case 'review': case 'play': return true;
+    case 'concept': case 'idiomStory': case 'review': case 'play': return !!st.listened;
+    case 'meet': case 'idiomMean': return true;
     case 'check': case 'lcheck': return !!st.revealed;
     case 'hanjaQuiz': case 'textbookQuiz': return !!st.solved;
     case 'block': return !!st.solved;
@@ -1433,15 +1634,18 @@ function updateBar(){
   var can = canAdvance(step);
   var last = (sess.idx === sess.queue.length - 1);
   var label = '다음 ▶';
+  var gate = isReadGateStep(step);
   switch(step.type){
-    case 'concept': case 'meet': case 'idiomMean': case 'idiomStory': case 'review': case 'play': label = '알겠어요 ▶'; break;
+    case 'concept': case 'idiomStory': case 'review': case 'play': label = can ? '알겠어요 ▶' : '🔊 먼저 듣기를 눌러 끝까지 읽어 보세요'; break;
+    case 'meet': case 'idiomMean': label = '알겠어요 ▶'; break;
     case 'check': case 'lcheck': label = can ? '다음 ▶' : '정답을 본 다음에 다음으로'; break;
     case 'hanjaQuiz': case 'textbookQuiz': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '보기를 골라 봐요'; break;
     case 'block': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '타일을 순서대로 눌러 봐요'; break;
     case 'trace': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '따라 쓰면 다음으로 넘어가요'; break;
     case 'match': label = can ? (last ? '학습 마치기 🎉' : '다음 ▶') : '짝을 모두 찾아 봐요'; break;
   }
-  bar.innerHTML = '<button class="gbtn primary" data-act="s:next"' + (can ? '' : ' disabled') + '>' + label + '</button>';
+  var cls = 'gbtn primary' + (gate && can ? ' open' : '');
+  bar.innerHTML = '<button class="' + cls + '" data-act="s:next"' + (can ? '' : ' disabled') + '>' + label + '</button>';
 }
 
 /* ---------- handlers ---------- */
@@ -1837,7 +2041,7 @@ function renderPerfSession(){
             '<div><span>원리</span><b>' + esc(c.principle) + '</b></div>' +
           '</div>' +
           '<div class="note-box"><b>한 줄 설명</b>' + esc(c.note) + '</div>' +
-          '<div class="sound-row"><button class="sound-btn" data-act="perf:sayhl" data-rate="1">🔊 한 줄 설명 듣기</button><button class="sound-btn slow" data-act="perf:sayhl" data-rate="0.7">🐢 천천히</button></div>' +
+          '<div class="sound-row"><button class="sound-btn" data-act="perf:sayhl" data-rate="' + RATE_MAIN + '">🔊 한 줄 설명 듣기</button><button class="sound-btn slow" data-act="perf:sayhl" data-rate="' + RATE_SLOW + '">🐢 천천히</button></div>' +
           '<button class="btn primary big" style="margin-top:14px" data-act="perf:next">' + (perfS.ci < perfS.chars.length - 1 ? '다음 글자 ▶' : '연습 마치기 🎉') + '</button>' +
         '</div>';
     } else {
@@ -2124,7 +2328,7 @@ document.addEventListener('click', function(e){
   var t = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
   if(!t) return;
   var act = t.getAttribute('data-act');
-  if(act !== 'say' && act !== 'sheet:say' && act !== 'perf:sayhl'){ try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(err){} clearReading(); }
+  if(act !== 'say' && act !== 'sheet:say' && act !== 'perf:sayhl'){ stopSpeaking(); }
   switch(act){
     case 'nav:home': goHome(); break;
     case 'nav:stamp': go('stamp'); break;
@@ -2146,8 +2350,8 @@ document.addEventListener('click', function(e){
     case 's:strokechar': { var cch = t.getAttribute('data-char'); if(cch) openStrokeSheet(cch, t.getAttribute('data-mode') || 'anim', {list:DICT_LIST}); break; }
     case 'say': {
       var part = t.getAttribute('data-part') || 'main';
-      var rate = parseFloat(t.getAttribute('data-rate') || '1');
-      if(SAY && SAY[part]){ var el = $(part === 'sub' ? 'speakSub' : 'speakMain'); speak(SAY[part], rate, el); }
+      var rate = parseFloat(t.getAttribute('data-rate') || '') || RATE_MAIN;
+      sayPart(part, rate);
       break;
     }
     case 'reveal': onReveal(); break;
@@ -2165,7 +2369,7 @@ document.addEventListener('click', function(e){
     case 'sheet:skip': sheetSkip(); break;
     case 'sheet:prev': sheetNav(-1); break;
     case 'sheet:next': sheetNav(1); break;
-    case 'sheet:say': { if(sheetS){ var hh = CHAR_INDEX[sheetS.char]; if(hh) speak(hh.hun + ' ' + hh.eum + '. ' + (hh.note || '') + (hh.words && hh.words.length ? '. ' + hh.words.join(', ') : ''), parseFloat(t.getAttribute('data-rate') || '1'), $('sheetMsg')); } break; }
+    case 'sheet:say': { if(sheetS){ var hh = CHAR_INDEX[sheetS.char]; if(hh) speak(hh.hun + ' ' + hh.eum + '. ' + (hh.note || '') + (hh.words && hh.words.length ? '. ' + hh.words.join(', ') : ''), parseFloat(t.getAttribute('data-rate') || '') || RATE_MAIN, $('sheetMsg')); } break; }
     case 'restq:choice': onRestChoice(parseInt(t.getAttribute('data-i'), 10)); break;
     case 'finish:home': goHome(); break;
     case 'finish:review': { stopSession(); navStack = ['home']; startReviewSession(); break; }
@@ -2182,7 +2386,7 @@ document.addEventListener('click', function(e){
     case 'perf:menu': perfS = null; renderPerfMenu(); break;
     case 'perf:again': { var mode = perfS && perfS.mode; if(mode === 'formation') startFormation(); else startJournal(); break; }
     case 'perf:sayhl': {
-      if(perfS && perfS.stage === 'summary'){ var cc = perfS.chars[perfS.ci]; speak(cc.char + '. ' + cc.hun + ' ' + cc.eum + '. ' + cc.principle + '. ' + cc.note, parseFloat(t.getAttribute('data-rate') || '1'), $('speakMain')); }
+      if(perfS && perfS.stage === 'summary'){ var cc = perfS.chars[perfS.ci]; speak(cc.char + '. ' + cc.hun + ' ' + cc.eum + '. ' + cc.principle + '. ' + cc.note, parseFloat(t.getAttribute('data-rate') || '') || RATE_MAIN, $('speakMain')); }
       break;
     }
     case 'subq:choice': onSubqChoice(parseInt(t.getAttribute('data-i'), 10)); break;
@@ -2315,6 +2519,34 @@ window.__hanmunTest = {
   getComboText: function(){ return $('gCombo') ? $('gCombo').textContent : null; },
   getXpText: function(){ return $('gXp') ? $('gXp').textContent : null; },
   getBarText: function(){ var b = $('gbar') ? $('gbar').querySelector('button') : null; return b ? {text:b.textContent, disabled:b.disabled} : null; },
-  getFinishHtml: function(){ return $('viewSession') ? $('viewSession').textContent.slice(0,300) : null; }
+  getFinishHtml: function(){ return $('viewSession') ? $('viewSession').textContent.slice(0,300) : null; },
+  /* ---- v2.1: 어절별 노란 추적 + 듣기 완료 게이트 검증용 ---- */
+  rates: function(){ return {main: RATE_MAIN, slow: RATE_SLOW}; },
+  sayPart: function(part, rate){ return sayPart(part, rate); },
+  getReading: function(){
+    var now = document.querySelector('#viewSession .word-tok.now');
+    var toks = document.querySelectorAll('#viewSession .word-tok');
+    var step = (sess && sess.cur) ? sess.cur.step : null;
+    var tr = activeSpeech && activeSpeech.track ? activeSpeech.track : null;
+    return {
+      now: now ? now.textContent : null,
+      nowCount: document.querySelectorAll('#viewSession .word-tok.now').length,
+      tokenCount: toks.length,
+      talking: !!activeSpeech,
+      active: !!activeSpeech,
+      rate: activeSpeech ? activeSpeech.rate : null,
+      saying: activeSpeech ? activeSpeech.text : null,
+      boundarySeen: tr ? tr.boundarySeen() : false,
+      trackTotalMs: tr ? tr.totalMs : null,
+      trackMapped: tr ? tr.mappedCount : null,
+      listened: !!(step && step.st && step.st.listened),
+      gate: isReadGateStep(step),
+      cheer: $('readCheer') ? !$('readCheer').classList.contains('hidden') : null
+    };
+  },
+  getTokens: function(part){
+    part = part || 'main';
+    return collectSayTokens(part).map(function(el){ return el.textContent; });
+  }
 };
 })();
